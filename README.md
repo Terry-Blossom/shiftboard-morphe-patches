@@ -27,11 +27,11 @@ Click the button below, or manually add this repo url to Morphe Manager: https:/
 ## 🩹 Patches list
 
 <!-- PATCHES_START -->
-> **[v1.0.0](https://github.com/Terry-Blossom/shiftboard-morphe-patches/releases/tag/v1.0.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.0.1-dev.1](https://github.com/Terry-Blossom/shiftboard-morphe-patches/releases/tag/v1.0.1-dev.1)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
-| 1 | [**シフトボード**](PATCHES.md#シフトボード-jpcorecruitshiftboard) | 1 | `5.96.0` | [`jp.co.recruit.shiftboard`](https://play.google.com/store/apps/details?id=jp.co.recruit.shiftboard) |
+| 1 | [**シフトボード**](PATCHES.md#シフトボード-jpcorecruitshiftboard) | 1 | `6.4.1`, `5.96.0` | [`jp.co.recruit.shiftboard`](https://play.google.com/store/apps/details?id=jp.co.recruit.shiftboard) |
 <!-- PATCHES_END -->
 
 ### 🛠️ Building locally

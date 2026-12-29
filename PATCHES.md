@@ -1,12 +1,12 @@
 # Patches
 
-> Generated from `patches-list.json` — **v1.0.0** (`main`) · **1 patch** across **1 app** · back to [README](README.md)
+> Generated from `patches-list.json` — **v1.0.1-dev.1** (`dev`) · **1 patch** across **1 app** · back to [README](README.md)
 
 ---
 
 ## シフトボード (jp.co.recruit.shiftboard)
 
-**Supported versions:** `5.96.0`
+**Supported versions:** `6.4.1` `5.96.0`
 
 | Patch | Details |
 |---|---|

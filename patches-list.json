@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file. If you are not using semantic release, then on every release regenerate this file by running \"./gradlew generatePatchesList\" and commit patches-list.json with patches-bundle.json",
-  "version": "1.0.0",
+  "version": "1.0.1-dev.1",
   "patches": [
     {
       "name": "CSV export of shift history",
@@ -12,16 +12,23 @@
           "packageName": "jp.co.recruit.shiftboard",
           "name": "シフトボード",
           "description": null,
-          "apkFileType": "APK",
+          "apkFileType": "XAPK",
           "appIconColor": "#00AF00",
           "signatures": null,
           "formFactor": "MOBILE",
           "targets": [
             {
+              "version": "6.4.1",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": 32,
+              "description": "Verified APK (versionCode 60401)."
+            },
+            {
               "version": "5.96.0",
               "versionCodes": null,
               "isExperimental": false,
-              "minSdk": null,
+              "minSdk": 28,
               "description": "Verified APK (versionCode 59600)."
             },
             {
