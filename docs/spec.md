@@ -2,8 +2,10 @@
 
 - リポジトリ: `Terry-Blossom/shiftboard-morphe-patches`
 - 対象アプリ: シフトボード（`jp.co.recruit.shiftboard` / Recruit Co., Ltd.）
-- 検証済み対象バージョン: **5.96.0**（versionCode `59600`、minSdk 28、targetSdk 35）
-- 作成日: 2026-12-29
+- 検証済み対象バージョン:
+  - **6.4.1**（versionCode `60401`、minSdk 32、targetSdk 36）— 2026-12-29 追加（ユーザー提供 APK）
+  - **5.96.0**（versionCode `59600`、minSdk 28、targetSdk 35）— 2026-12-29 検証（apk.gold ミラー）
+- 作成日: 2026-12-29 / 更新日: 2026-12-29
 
 ---
 
@@ -23,59 +25,69 @@ Morphe（旧 ReVanced 系のパッチ適用基盤）のパッチとして、APK 
 | Out | ログイン・アカウント・API・通知・給与計算などの既存機能の変更。CSV のインポート。任意フォルダ選択（SAF）。 |
 | 制約 | **既存ログインはそのまま使えること**（認証関連コード・画面・API には一切触れない）。APK 本体・秘密情報はリポジトリに含めない。 |
 
-## 3. APK 取得状況
+## 3. 対象 APK 情報
 
-最新版の確認とダウンロード可否（2026-12-29 時点）:
+### 3.1 ユーザー提供 APK（6.4.1、正式な対象）
 
-| 取得元 | 結果 |
-|---|---|
-| Google Play | ページ閲覧可（最終更新 2026/11/30）。APK の直接ダウンロードは不可。Web ページからはバージョン名を取得できず。 |
-| Uptodown | ページ閲覧可。最新は **5.99.0**（2026-12-17、**XAPK**）。ダウンロードボタンは **Cloudflare Turnstile** 認証のため取得不可（突破せず中断）。 |
-| APKPure / APKPure Lite | Cloudflare「Security Verification / Just a moment...」で 403。 |
-| APKCombo | Cloudflare 403。 |
-| Aptoide | ページは Cloudflare 403。API は `APP-1 not found`。 |
-| APKMirror | 検索結果 0 件（掲載なし）。 |
-| Softonic | ボットチェックでブロック。 |
-| apk.gold（ミラー） | 取得可。**5.96.0 の単体 APK** を取得（最新の掲載は 5.96.0）。 |
-
-### 取得した APK
+配置: `C:\Users\yotsu\Downloads\Mobile Devices\シフトボード.apk`（2026-12-29 23:48:32）
 
 | 項目 | 値 |
 |---|---|
-| ファイル名 | `jp.co.recruit.shiftboard-5.96.0.apk` |
+| ファイル名 | `シフトボード.apk` |
+| サイズ | 39,994,722 bytes |
+| SHA-256 | `DCDCB1AB703281020C0FC172AFEAC334F756053035843D7012BBFF0510DE712B` |
+| パッケージ / バージョン | `jp.co.recruit.shiftboard` / versionName `6.4.1` / versionCode `60401` |
+| SDK | minSdk 32 / targetSdk 36 / compileSdk 36（platformBuildVersion 16） |
+| 署名 | APK Signature Scheme v3 検証 OK。Signer: `CN=Recruit Holdings, OU=Recruit Jobs, O=Recruit Holdings, L=Chiyoda-ku, ST=Tokyo, C=JP` |
+| 署名証明書 SHA-256 | `8a3ccf6956cea14c788a4878c5c6e335755fe912ab4397df59f2299dcc680262`（5.96.0 と同一） |
+| split | **App Bundle の base APK のみ**。manifest に `requiredSplitTypes="base__abi,base__density"`。density/config split の drawable 25 件（`0x7f08002a` ほか）が resource table に欠落しており、**単体ではインストール不可**（`INSTALL_FAILED_MISSING_SPLIT`） |
+
+### 3.2 参考: 5.96.0 APK（前回検証分）
+
+| 項目 | 値 |
+|---|---|
+| ファイル名 | `jp.co.recruit.shiftboard-5.96.0.apk`（apk.gold ミラー） |
 | サイズ | 42,373,951 bytes |
 | SHA-256 | `B32A09C183C3DDCD35F9148B373A931483647E9900741188924D09E0CA352987` |
 | パッケージ / バージョン | `jp.co.recruit.shiftboard` / versionName `5.96.0` / versionCode `59600` |
-| 署名 | APK Signature Scheme v3 検証 OK。Signer: `CN=Recruit Holdings, OU=Recruit Jobs, O=Recruit Holdings, L=Chiyoda-ku, ST=Tokyo, C=JP` |
-| 署名証明書 SHA-256 | `8a3ccf6956cea14c788a4878c5c6e335755fe912ab4397df59f2299dcc680262` |
+| SDK | minSdk 28 / targetSdk 35 |
+| 署名 | 同上（Recruit Holdings、cert SHA-256 `8a3ccf69…0262`） |
+| split | 同じく base のみ（`requiredSplitTypes="base__abi,base__density"`、drawable 25 件欠落） |
 
-> 最新の 5.99.0 は bot 対策ゲート（Turnstile / Cloudflare）により取得できなかったため、
-> 取得できた最新版 5.96.0 で解析・実装・検証を行った。5.99.0 は未検証扱い。
+### 3.3 取得状況（参考、2026-12-29 時点）
+
+| 取得元 | 結果 |
+|---|---|
+| Google Play | ページ閲覧のみ。APK の直接ダウンロードは不可。 |
+| Uptodown | 最新掲載は **5.99.0**（XAPK）。ダウンロードは **Cloudflare Turnstile** で停止（突破せず）。6.4.1 の掲載なし。 |
+| APKPure / APKCombo / Aptoide / Softonic / apkfab | bot 対策（Cloudflare 等）で 403 / チャレンジ。 |
+| APKMirror | 掲載なし。 |
+| apk.gold | 5.96.0（APK）と 5.84.0（APKS = split 同梱）を取得可。6.4.1 の掲載なし。 |
 
 ## 4. アプリ解析結果
 
 ### 4.1 画面構成
 
-- `SplashActivity` → ログイン（`BeforeLoginTopActivity` / `LoginByEmailActivity` 等）→ メインタブ
-- メインタブ（`TabDto`）: シフト（`TabShift*`）/ 給与（`TabSalary*`）/ メッセージ（`TabMessage*`）/ お知らせ（`TabNotification*`）/ **設定（`TabSetting*`）**
+- `SplashActivity` → ログイン → メインタブ（シフト / 給与 / メッセージ / お知らせ / **設定**）
 - 設定タブ実体: `jp.co.recruit.shiftboard.activity.setting.PrivateSettingActivity`
   - レイアウト: `res/layout/activity_private_setting.xml`（`FrameLayout#activity_private_setting_main` → `ScrollView` → 縦 `LinearLayout`）
-  - 行: アカウント / 通知 / グループ / カレンダー / シフト通知 / RID 連携 / チュートリアル / お問い合わせ / Google Play / **ライセンス (`activity_private_setting_license_layout`)** / ログアウト
-  - 各設定値は SharedPreferences 等ではなく、リポジトリ/API 側で管理
+  - 行: アカウント / 通知 / グループ / カレンダー / シフト通知 / RID 連携 / チュートリアル / お問い合わせ / Google Play / **ライセンス (`activity_private_setting_license_layout`、6.4.1 では `0x7f0a01d3`)** / ログアウト
+  - 6.4.1 もレイアウト構造・リソース名は 5.96.0 と同一（ライセンス行の直後に divider View、その後にログアウト）。
+  - 差分: `PrivateSettingActivity.onCreate` の修飾子が 5.96.0 の `protected` → 6.4.1 では **`public final`**。
 
 ### 4.2 データ保存（DB）
 
-アプリは 3 系統の SQLite + ContentProvider を持つ（`ds.BaseContentProvider` 配下、いずれも非 export）。
+3 系統の SQLite + ContentProvider（いずれも非 export）。6.4.1 でも同一。
 
 | DB | version | 主なテーブル | 役割 |
 |---|---|---|---|
-| `transactions.db` | 14 | `TS_SHIFT_DATA`, `TS_SHIFT_DATA_TEMP`, `TS_PINNED_SHIFT_DATA` | シフト本体（ユーザーが登録したシフト・確定・希望など） |
+| `transactions.db` | 14 | `TS_SHIFT_DATA`, `TS_SHIFT_DATA_TEMP`, `TS_PINNED_SHIFT_DATA` | シフト本体 |
 | `shop.db` | 3 | `WorkPlace`, `ShiftPattern` | 勤務先・シフトパターン |
 | `master.db` | 7 | assets の SQL から生成 | マスタ |
 
 ContentProvider authority: `jp.co.recruit.shiftboard.ds.transaction` / `...ds.shop` / `...ds.master`。
 
-`TS_SHIFT_DATA` の主な列（CREATE TABLE より）:
+`TS_SHIFT_DATA` の主な列（CREATE TABLE は 6.4.1 でも同一）:
 
 ```
 _id, CALENDAR_ID, SFT_ID, SFT_NAME, GROUP_ID, GROUP_NAME,
@@ -94,34 +106,33 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 ```
 
 - 日時は TEXT（`yyyy-MM-dd HH:mm:ss`、JST）。
-- `START_TIME_AFTER_CHANGE` / `END_TIME_AFTER_CHANGE` がある場合は変更後の時刻として扱う（`CalendarDto` と同じ規則）。
+- `START_TIME_AFTER_CHANGE` / `END_TIME_AFTER_CHANGE` がある場合は変更後の時刻として扱う。
 
 ### 4.3 STATUS コード
 
-`p094l3.q` enum より:
+6.4.1 でも同じ値（"10"〜"17" 等）が使われていることを確認。
 
-| code | enum | 意味（画面表記に合わせた CSV ラベル） |
-|---|---|---|
-| 00 | NOTSET | （未設定・エクスポート対象外） |
-| 01 | NORMAL | 通常 |
-| 02 | ONESHOT | 単発 |
-| 03 | CALENDAR | カレンダー |
-| 04–06 | HOPE_BEFORE_* | 未提出（希望シフト・対象外） |
-| 07–09 | HOPE_AFTER_* | 提出済み（希望シフト・対象外） |
-| 10 | CONFIRMED | 確定 |
-| 11 | TIME_CHANGE | 時間変更の申請中 |
-| 12 | STAFF_CHANGE | 交代の申請中 |
-| 13 | ABSENCE | 欠勤の申請中 |
-| 14 | TIME_CHANGE_REQUEST | 時間変更依頼 |
-| 15 | WORK_REQUEST | 出勤依頼 |
-| 16 | UNLINK | 連携解除 |
-| 17 | CONFIRMED_DAY_OFF | 確定休日 |
+| code | 意味（CSV ラベル） |
+|---|---|
+| 00 | （NOTSET・エクスポート対象外） |
+| 01 | 通常 |
+| 02 | 単発 |
+| 03 | カレンダー |
+| 04–06 | 未提出（希望シフト・対象外） |
+| 07–09 | 提出済み（希望シフト・対象外） |
+| 10 | 確定 |
+| 11 | 時間変更の申請中 |
+| 12 | 交代の申請中 |
+| 13 | 欠勤の申請中 |
+| 14 | 時間変更依頼 |
+| 15 | 出勤依頼 |
+| 16 | 連携解除 |
+| 17 | 確定休日 |
 
 ### 4.4 API
 
-- ベース URL: `https://shiftboard.jp/`（`R.string.defines_sft_api_url`）
-- 例: `ApiUtil.getUrl(context, "/api/sft/group/salary/detail/")` のような `/api/sft/...` パスへ `ApiTask`（OkHttp, POST）で通信。
-- 認証・同期まわりは今回のパッチでは一切変更しない（既存ログイン維持）。
+- ベース URL: `https://shiftboard.jp/`（`R.string.defines_sft_api_url`）。`/api/sft/...` へ POST（OkHttp）。
+- 認証・同期まわりはパッチで一切変更しない（既存ログイン維持）。
 
 ## 5. 機能仕様（CSV エクスポート）
 
@@ -144,12 +155,12 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 
 ### 5.3 CSV 仕様
 
-- ヘッダー行あり、改行 CRLF、**UTF-8（BOM 付き）**（Excel でそのまま開けるように）
+- ヘッダー行あり、改行 CRLF、**UTF-8（BOM 付き）**
 - ファイル名: `shiftboard_shifts_yyyyMMdd_HHmmss.csv`
 - 保存先:
   - Android 10 (API 29) 以上: MediaStore Downloads → `Downloads/ShiftBoard/`
-  - Android 9 (API 28): 外部ストレージ書き込み権限があれば `Downloads/ShiftBoard/`、なければアプリ専用領域 `getExternalFilesDir(DIRECTORY_DOWNLOADS)/ShiftBoard/`
-- 追加権限は不要（MediaStore Downloads は権限不要）。
+  - Android 9 (API 28 未満は対象外。6.4.1 は minSdk 32 のため不要)
+- 追加権限は不要。
 
 | # | 列名 | 元データ | 備考 |
 |---|---|---|---|
@@ -168,7 +179,7 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 | 13 | 手当 | `ALLOWANCE` | |
 | 14 | メモ | `MEMO` | |
 
-- 値に `,` `"` 改行が含まれる場合は RFC 4180 に従い `"` で囲み、`"` は `""` にエスケープ。
+- `,` `"` 改行を含む値は RFC 4180 に従い `"` で囲み、`"` は `""` にエスケープ。
 
 ### 5.4 メッセージ
 
@@ -183,7 +194,7 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 
 ```
 patches/src/main/kotlin/app/terryblossom/shiftboard/patches/
-  shared/Constants.kt        … Compatibility 定義（jp.co.recruit.shiftboard / 5.96.0 + 未検証 any）
+  shared/Constants.kt        … Compatibility 定義
   csvexport/Fingerprints.kt  … PrivateSettingOnCreateFingerprint
   csvexport/CsvExportPatch.kt… パッチ本体
 extensions/extension/src/main/java/app/terryblossom/shiftboard/extension/
@@ -192,8 +203,10 @@ extensions/extension/src/main/java/app/terryblossom/shiftboard/extension/
 
 ### 6.2 パッチの内容（Fingerprint と注入コード）
 
-- Fingerprint: `PrivateSettingActivity.onCreate(Landroid/os/Bundle;)V`（protected, V）で、
+- Fingerprint: `PrivateSettingActivity.onCreate(Landroid/os/Bundle;)V`（`isStatic = false`、V）で、
   フィルタとして `BaseTabFragmentActivity->setContentView(I)V` の呼び出しに一致。
+  - 6.4.1 で `onCreate` が `public final` になったため、`accessFlags = PROTECTED` から
+    `isStatic = false` に変更（両バージョンで一致することを確認）。
 - `setContentView` 呼び出しの**直後**に 1 命令を注入:
 
 ```smali
@@ -202,32 +215,60 @@ invoke-static {p0}, Lapp/terryblossom/shiftboard/extension/ShiftboardCsvExportPa
 
 - 既存の命令・メソッド・リソース・マニフェスト・権限は変更しない。
 - 拡張（`.mpe`）は Morphe パッチャが APK の dex にマージする。
-- 互換性: `Compatibility(name="シフトボード", packageName="jp.co.recruit.shiftboard", apkFileType=APK, targets=[5.96.0(検証済), null(experimental)])`
 
-### 6.3 既存ログイン維持の考え方
+### 6.3 Compatibility
+
+```kotlin
+Compatibility(
+    name = "シフトボード",
+    packageName = "jp.co.recruit.shiftboard",
+    apkFileType = ApkFileType.XAPK,   // App Bundle 配布（Uptodown は XAPK）。単体 APK は base のみ
+    appIconColor = 0x00AF00,
+    targets = listOf(
+        AppTarget(version = "6.4.1", minSdk = 32),   // 検証済み
+        AppTarget(version = "5.96.0", minSdk = 28),  // 検証済み
+        AppTarget(version = null, isExperimental = true)
+    )
+)
+```
+
+- `apkFileType` は APK → **XAPK** に変更。6.4.1 / 5.96.0 の「APK」は App Bundle の base APK のみで、
+  config split（abi / density）がないとインストールできないため（Uptodown の掲載も XAPK）。
+  単体 APK への適用自体は引き続き可能。
+
+### 6.4 既存ログイン維持の考え方
 
 - ログイン・アカウント・API・SharedPreferences・認証トークンには一切手を入れず、
   設定画面の `onCreate` に 1 行の UI 追加呼び出しを注入するだけ。
-- したがってログイン状態・既存機能への影響はない。
 
 ## 7. 検証結果
 
+### 7.1 6.4.1（最新）
+
 | 検証 | 結果 |
 |---|---|
-| `./gradlew buildAndroid`（JDK 21 / Gradle 9.9.4 / Android SDK 有） | **成功**（`patches/build/libs/patches-1.0.0.mpp` 生成、`checkAndroidApi` も通過） |
-| Morphe Desktop 2.9.0 CLI で 5.96.0 APK に適用 | **成功**: `Applied: CSV export of shift history` → `shiftboard-5.96.0-patched.apk` 生成 |
-| パッチ後 APK の検証 | `PrivateSettingActivity.onCreate` に `invoke-static {p0}, ...ShiftboardCsvExportPatch;->install(Landroid/app/Activity;)V` が `setContentView` 直後に挿入されていること、`app.terryblossom.shiftboard.extension.ShiftboardCsvExportPatch` クラスが dex に存在することを確認 |
-| 実機 / エミュレータでの UI 動作確認 | **未実施**（共有エミュレータが他タスク使用中のため。要確認） |
+| `./gradlew buildAndroid`（JDK 21 / Gradle 9.9.4） | **成功**（`checkAndroidApi` 通過） |
+| Morphe Desktop 2.9.0 CLI `--validate` で 6.4.1 APK に適用 | **成功**: `Applied: CSV export of shift history`、fingerprint 解決 OK、`minSdk` 警告なし → `shiftboard-6.4.1-patched.apk` 生成 |
+| パッチ後 APK の確認 | `PrivateSettingActivity.onCreate`（public final）の `setContentView` 直後に `invoke-static {p0}, Lapp/terryblossom/shiftboard/extension/ShiftboardCsvExportPatch;->install(Landroid/app/Activity;)V`、拡張クラス dex 内存在、versionName 6.4.1 / versionCode 60401 を確認 |
+| エミュレータ（API 35）へのインストール | **不可**: `INSTALL_FAILED_MISSING_SPLIT: Missing split for jp.co.recruit.shiftboard`（元 APK でも同じ）。6.4.1 は base APK のみで config split が無いため |
+
+### 7.2 5.96.0（回帰）
+
+| 検証 | 結果 |
+|---|---|
+| 更新後パッチを 5.96.0 APK に `--validate` 適用 | **成功**（`isStatic = false` 化後も fingerprint 一致） |
+
+### 7.3 参考: 5.84.0 APKS（split 同梱）での UI スモークテスト（前回実施）
+
+- 5.84.0 の APKS（base + config.en + config.xxhdpi + config.arm64_v8a）に v1.0.0 パッチを適用・同一テスト鍵で再署名 → `adb install-multiple` → 設定画面「その他」→「このアプリについて」直下に「シフト履歴をCSVエクスポート」行 → タップで Toast → `Downloads/ShiftBoard/shiftboard_shifts_*.csv`（UTF-8 BOM ヘッダ + テスト4行中 確定/時間変更 2 行のみ出力）を確認、クラッシュなし。
 
 ## 8. 既知の制約・TODO
 
-- **5.99.0（Uptodown 最新）は未取得・未検証**。Uptodown のダウンロードは Cloudflare Turnstile で止まる。
-  → 5.99.0 の APK を入手できたら `./gradlew buildAndroid` → Morphe CLI で適用し、
-  Fingerprint が一致するか・設定行が表示されるかを確認する。
-- 実機での UI スモークテスト（設定行表示 → タップ → CSV 保存 → 中身確認）が未実施。
-- CSV は「全期間・確定系ステータス」を対象。期間指定や希望シフトの出力は対象外（必要なら拡張）。
+- **6.4.1 は単体 APK ではインストール不可**（App Bundle の base のみ、`requiredSplitTypes` あり・split drawable 25 件欠落）。
+  エミュレータ/実機での 6.4.1 UI スモークテストは **XAPK（splits 同梱）の入手後**に実施が必要。
+- 5.99.0（Uptodown 最新）・6.4.1 の XAPK は未取得（Uptodown は Turnstile、他ミラーは Cloudflare、apk.gold は 6.4.1 未掲載）。
+- CSV は「全期間・確定系ステータス」を対象。期間指定や希望シフトの出力は対象外。
 - 保存先は `Downloads/ShiftBoard/` 固定（SAF による任意フォルダ選択は未対応）。
-- APK は apk.gold ミラー由来（署名検証で Recruit Holdings の正規署名であることは確認済み）。
 
 ## 9. 再現手順
 
@@ -238,10 +279,10 @@ $env:ANDROID_HOME = "<Android SDK>"
 ./gradlew buildAndroid
 
 # 2) パッチ適用（Morphe Desktop CLI）
-java -jar morphe-desktop-2.9.0-all.jar patch `
-  -p patches/build/libs/patches-1.0.0.mpp `
-  -o shiftboard-5.96.0-patched.apk `
-  jp.co.recruit.shiftboard-5.96.0.apk
+java -jar morphe-desktop-2.9.0-all.jar patch --validate `
+  -p patches/build/libs/patches-*.mpp `
+  -o shiftboard-6.4.1-patched.apk `
+  "C:\Users\yotsu\Downloads\Mobile Devices\シフトボード.apk"
 ```
 
 ## 10. 参考

@@ -10,8 +10,10 @@ to `Downloads/ShiftBoard/shiftboard_shifts_yyyyMMdd_HHmmss.csv` (UTF-8 with BOM)
 
 - Existing login, account and API code is **not** modified.
 - No new permissions are added.
-- Verified target: ShiftBoard **5.96.0** (versionCode 59600). Newer versions are
-  declared as experimental.
+- Verified targets: ShiftBoard **6.4.1** (versionCode 60401) and **5.96.0** (versionCode 59600).
+  Other versions are declared as experimental.
+- ShiftBoard is distributed as an App Bundle: a plain APK is only the bundle base and needs
+  its config splits to install (use an XAPK / bundle where available).
 - Patch and CSV specification: [docs/spec.md](docs/spec.md)
 
 ### How to use these patches
