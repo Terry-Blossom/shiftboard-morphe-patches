@@ -1,10 +1,6 @@
 {
-  "created_at": "
-2026-12-30T17:28:57
-",
-  "description": "
-## [1.0.2](https://github.com/Terry-Blossom/shiftboard-morphe-patches/compare/v1.0.1...v1.0.2) (2026-12-30)\n\n### 🐛 Bug Fixes\n\n* **export:** add workplace CSV export alongside shift CSV ([c9229e7](https://github.com/Terry-Blossom/shiftboard-morphe-patches/commit/c9229e768bbef81ab9ebf0b1e4bddb8241d5a954))
-",
+  "created_at": "2026-12-30T17:28:57",
+  "description": "## [1.0.2](https://github.com/Terry-Blossom/shiftboard-morphe-patches/compare/v1.0.1...v1.0.2) (2026-12-30)\n\n### 🐛 Bug Fixes\n\n* **export:** add workplace CSV export alongside shift CSV ([c9229e7](https://github.com/Terry-Blossom/shiftboard-morphe-patches/commit/c9229e768bbef81ab9ebf0b1e4bddb8241d5a954))",
   "download_url": "https://github.com/Terry-Blossom/shiftboard-morphe-patches/releases/download/v1.0.2/patches-1.0.2.mpp",
   "signature_download_url": "",
   "version": "1.0.2"
