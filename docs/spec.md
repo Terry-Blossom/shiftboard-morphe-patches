@@ -5,7 +5,7 @@
 - 検証済み対象バージョン:
   - **6.4.1**（versionCode `60401`、minSdk 32、targetSdk 36）— 2026-12-29 追加（ユーザー提供 APK）
   - **5.96.0**（versionCode `59600`、minSdk 28、targetSdk 35）— 2026-12-29 検証（apk.gold ミラー）
-- 作成日: 2026-12-29 / 更新日: 2026-12-29
+- 作成日: 2026-12-29 / 更新日: 2026-12-31
 
 ---
 
@@ -21,7 +21,7 @@ Morphe（旧 ReVanced 系のパッチ適用基盤）のパッチとして、APK 
 
 | 区分 | 内容 |
 |---|---|
-| In | 設定画面に CSV エクスポート行を追加。端末内 DB（`TS_SHIFT_DATA`）のシフトを CSV 出力。 |
+| In | 設定画面に CSV エクスポート行を追加。端末内 DB（`TS_SHIFT_DATA`）のシフトを CSV 出力し、同じタイムスタンプで勤務先マスタ（`shop.db` / `WorkPlace`）も勤務先 CSV として出力する。 |
 | Out | ログイン・アカウント・API・通知・給与計算などの既存機能の変更。CSV のインポート。任意フォルダ選択（SAF）。 |
 | 制約 | **既存ログインはそのまま使えること**（認証関連コード・画面・API には一切触れない）。APK 本体・秘密情報はリポジトリに含めない。 |
 
@@ -156,7 +156,7 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 ### 5.3 CSV 仕様
 
 - ヘッダー行あり、改行 CRLF、**UTF-8（BOM 付き）**
-- ファイル名: `shiftboard_shifts_yyyyMMdd_HHmmss.csv`
+- ファイル名: `shiftboard_shifts_yyyyMMdd_HHmmss.csv`（同じ実行で 5.5 の `shiftboard_workplaces_yyyyMMdd_HHmmss.csv` も出力）
 - 保存先:
   - Android 10 (API 29) 以上: MediaStore Downloads → `Downloads/ShiftBoard/`
   - Android 9 (API 28 未満は対象外。6.4.1 は minSdk 32 のため不要)
@@ -183,10 +183,57 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 
 ### 5.4 メッセージ
 
-- 実行中: `シフト履歴をCSVに書き出しています…`
-- 成功: `CSVを保存しました: Downloads/ShiftBoard/<ファイル名>`
-- 失敗: `CSVエクスポートに失敗しました: <理由>`
+- 実行中: `シフト履歴と勤務先をCSVに書き出しています…`
+- 成功（2 ファイル保存）: `CSVを保存しました: シフト<N>件 / 勤務先<M>件 (Downloads/ShiftBoard/)`
+- シフト CSV は保存できたが勤務先 CSV を取得できなかった場合:
+  `CSVを保存しました: シフト<N>件 / 勤務先CSVは取得できませんでした（<理由>）`
+- 失敗（シフト CSV を出力できない）: `CSVエクスポートに失敗しました: <理由>`
+  - 勤務先 CSV を保存できていれば件数、失敗していればその理由も同じトーストに含める。
 - レイアウト取得に失敗した場合（他バージョン）は行を追加せず、アプリを落とさない。
+
+### 5.5 勤務先 CSV（shiftboard_workplaces_yyyyMMdd_HHmmss.csv）
+
+シフト CSV と同じタイムスタンプで、勤務先マスタを別ファイルとして同時に出力する。
+インポート側は `OpenShiftBoard`（`CsvImport.kt` / `CsvFormat.SHIFTBOARD_WORKPLACES`）を想定する。
+
+- ヘッダー行あり、改行 CRLF、**UTF-8（BOM 付き）**、`,` `"` 改行を含む値は RFC 4180 に従い `"` で囲み `"` は `""` にエスケープ。
+- 勤務先テーブルが空のときはヘッダー行のみの CSV を出力し、トーストは「勤務先0件」と表示する。
+- テーブル取得に失敗してもシフト CSV はそのまま保存し、クラッシュしない（失敗理由をトーストに含める）。
+
+#### 5.5.1 データソース（実コードで確認した定義）
+
+- ContentProvider: `jp.co.recruit.shiftboard.ds.shop`（`ShopContentProvider`。`UriMatcher.addURI` のパスは `WorkPlace.TABLE_NAME` = `"WorkPlace"`）
+- URI: `content://jp.co.recruit.shiftboard.ds.shop/WorkPlace`
+- DB: `shop.db`（version 3、`ShopContentProvider.e()` が `SQLiteOpenHelper(context, "shop.db", null, 3)` を返す）
+- テーブル: `WorkPlace`（`jp.co.recruit.shiftboard.ds.shop.entity.WorkPlace`）
+  - `createTableSchema()` が `createTableSyntax("WorkPlace")` に続けて定義する列:
+    `work_place_id TEXT NOT NULL`, `color_id TEXT NOT NULL`, `status INTEGER NOT NULL`, `name TEXT`, `quit_flg TEXT`
+    （＋基底クラス `t7/b` の `_id INTEGER PRIMARY KEY AUTOINCREMENT`。`getContentValues()` が `_id` を書き出す）
+  - インデックス `work_place`（`work_place_id`）
+  - `WorkPlace(GroupDto)` コンストラクタの割り当て:
+    `workPlaceId = groupDto.groupId`, `colorId = groupDto.sftGroupColorKbn`, `status = parseInt(groupDto.groupType)`, `name = groupDto.shopNm`, `quitFlg = groupDto.quitFlg`
+- 給与設定（時給・深夜割増率・交通費・締め日・グループ名）は `WorkPlace` テーブルには無い。
+  アプリが API から取得した `jp.co.recruit.shiftboard.dto.ws.group.GroupDto` を
+  `ShiftboardApplication` の静的フィールド（6.4.1 では `h`：`ArrayList<GroupDto>`）に保持しているため、
+  エクスポート時にその List を型と要素クラス名で探し、公開 getter から読む。
+  取得できない場合（未ロード・別バージョンで構造が異なる等）は該当列を空文字にする。
+
+#### 5.5.2 列と取得元
+
+| # | ヘッダー | 取得元 | 備考 |
+|---|---|---|---|
+| 1 | `shop_id` | `WorkPlace.work_place_id` | = `GroupDto.groupId` |
+| 2 | `shop_name` | `WorkPlace.name` | = `GroupDto.shopNm` |
+| 3 | `base_hourly_rate` | `GroupDto.salary`（`isSalaryHour()` が true のときのみ） | 0 以上の整数。日給・月給の区分や空欄・非整数は空文字 |
+| 4 | `night_premium_percent` | `GroupDto.nightSalary` | 0〜100 の整数のときだけ採用。それ以外は空文字 |
+| 5 | `transport_allowance` | `GroupDto.transp` | 0 以上の整数。それ以外は空文字 |
+| 6 | `pay_period_close_day` | `GroupDto.cutOffDate` | 1〜31 の整数のときだけ採用。それ以外は空文字 |
+| 7 | `color_argb` | （空欄） | `WorkPlace.color_id` は ARGB ではなくシフトボード独自のカラー区分コード（`GroupDto.sftGroupColorKbn`）のため出力しない |
+| 8 | `group_name` | `GroupDto.groupNm` | 空なら空文字 |
+
+- `GroupDto` は `work_place_id`（groupId）で結合し、見つからなければ `shop_name`（shopNm）でも照合する。
+- 空文字は OpenShiftBoard 側で「更新時は既存値維持／新規作成時は既定値」として扱われる。
+- 余剰列は追加しない（8 列固定）。`status` / `quit_flg` などの実 DB 固有列は出力対象外。
 
 ## 6. 実装
 

@@ -24,17 +24,25 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Runtime part of the ShiftBoard CSV export patch.
  *
- * Adds a "シフト履歴をCSVエクスポート" row to the Settings screen and writes
- * all locally stored shifts (transactions.db / TS_SHIFT_DATA) to
- * Downloads/ShiftBoard/shiftboard_shifts_yyyyMMdd_HHmmss.csv.
+ * Adds a "シフト履歴をCSVエクスポート" row to the Settings screen and writes,
+ * with the same yyyyMMdd_HHmmss timestamp, to Downloads/ShiftBoard/:
+ * - shiftboard_shifts_yyyyMMdd_HHmmss.csv     (locally stored shifts: transactions.db / TS_SHIFT_DATA)
+ * - shiftboard_workplaces_yyyyMMdd_HHmmss.csv (workplaces: shop.db / WorkPlace, plus salary settings
+ *   read from the in-memory GroupDto list of ShiftboardApplication)
  */
 public final class ShiftboardCsvExportPatch {
 
@@ -42,6 +50,22 @@ public final class ShiftboardCsvExportPatch {
     private static final String SHIFT_URI = "content://jp.co.recruit.shiftboard.ds.transaction/TS_SHIFT_DATA";
     private static final String EXPORT_DIR_NAME = "ShiftBoard";
     private static final String ROW_LABEL = "シフト履歴をCSVエクスポート";
+
+    // 勤務先マスタ: shop.db (version 3) / WorkPlace テーブル。
+    // 列は WorkPlace.createTableSchema() と WorkPlace.getContentValues() で確認した実カラム
+    // (_id, work_place_id, color_id, status, name, quit_flg)。
+    private static final String WORKPLACE_URI = "content://jp.co.recruit.shiftboard.ds.shop/WorkPlace";
+    private static final String[] WORKPLACE_COLUMNS = {
+        "_id",
+        "work_place_id",
+        "color_id",
+        "status",
+        "name",
+        "quit_flg"
+    };
+    private static final String WORKPLACE_HEADER =
+            "shop_id,shop_name,base_hourly_rate,night_premium_percent,transport_allowance,pay_period_close_day,color_argb,group_name";
+    private static final String GROUP_DTO_CLASS = "jp.co.recruit.shiftboard.dto.ws.group.GroupDto";
 
     private static final String[] COLUMNS = {
         "_id",
@@ -174,7 +198,7 @@ public final class ShiftboardCsvExportPatch {
 
     private static void exportAsync(final Activity activity) {
         final Context appContext = activity.getApplicationContext();
-        Toast.makeText(appContext, "シフト履歴をCSVに書き出しています…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(appContext, "シフト履歴と勤務先をCSVに書き出しています…", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -198,12 +222,214 @@ public final class ShiftboardCsvExportPatch {
         });
     }
 
+    /**
+     * 同じタイムスタンプ yyyyMMdd_HHmmss で、シフト CSV と勤務先 CSV を Downloads/ShiftBoard/ に書き出す。
+     *
+     * シフト CSV の失敗は IOException として投げる（呼び出し側が失敗トーストを出す）。
+     * 勤務先 CSV はテーブルが空でも 0 件として成功扱い、取得・書き出しに失敗してもシフト CSV は
+     * そのまま保存し、トーストに勤務先側のエラー要旨を含める（クラッシュさせない）。
+     */
     private static String writeCsv(Context context) throws IOException {
-        String csv = buildCsv(context);
-        String fileName = "shiftboard_shifts_"
-                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".csv";
-        byte[] bytes = csv.getBytes(StandardCharsets.UTF_8);
+        String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        String shiftFileName = "shiftboard_shifts_" + timestamp + ".csv";
+        String workplaceFileName = "shiftboard_workplaces_" + timestamp + ".csv";
 
+        String shiftError = null;
+        int shiftCount = 0;
+        try {
+            CsvData shifts = buildCsv(context);
+            writeBytes(context, shiftFileName, shifts.csv.getBytes(StandardCharsets.UTF_8));
+            shiftCount = shifts.rows;
+        } catch (Throwable t) {
+            shiftError = describe(t);
+        }
+
+        String workplaceError = null;
+        int workplaceCount = 0;
+        try {
+            CsvData workplaces = buildWorkplaceCsv(context);
+            writeBytes(context, workplaceFileName, workplaces.csv.getBytes(StandardCharsets.UTF_8));
+            workplaceCount = workplaces.rows;
+        } catch (Throwable t) {
+            workplaceError = describe(t);
+        }
+
+        if (shiftError != null) {
+            StringBuilder failure = new StringBuilder("シフトCSVの出力に失敗しました: ").append(shiftError);
+            if (workplaceError != null) {
+                failure.append(" / 勤務先CSVも出力できませんでした: ").append(workplaceError);
+            } else {
+                failure.append("（勤務先CSVは").append(workplaceCount).append("件で保存済み）");
+            }
+            throw new IOException(failure.toString());
+        }
+
+        StringBuilder message = new StringBuilder("CSVを保存しました: シフト").append(shiftCount).append("件 / ");
+        if (workplaceError != null) {
+            message.append("勤務先CSVは取得できませんでした（").append(workplaceError).append("）");
+        } else {
+            message.append("勤務先").append(workplaceCount).append("件 (Downloads/")
+                    .append(EXPORT_DIR_NAME).append("/)");
+        }
+        return message.toString();
+    }
+
+    private static String describe(Throwable t) {
+        String detail = t.getMessage();
+        if (detail == null || detail.trim().isEmpty()) {
+            detail = t.getClass().getSimpleName();
+        }
+        return detail;
+    }
+
+    /** 生成した CSV 本文と、データ行数（ヘッダー・空行を除く）。 */
+    private static final class CsvData {
+        final String csv;
+        final int rows;
+
+        CsvData(String csv, int rows) {
+            this.csv = csv;
+            this.rows = rows;
+        }
+    }
+
+    /** 勤務先 1 件分の給与設定。取得できない列は空文字（OpenShiftBoard 側は空欄を「既存値維持／既定値」と扱う）。 */
+    private static final class WorkplaceSettings {
+        String baseHourlyRate = "";
+        String nightPremiumPercent = "";
+        String transportAllowance = "";
+        String payPeriodCloseDay = "";
+        String groupName = "";
+    }
+
+    /**
+     * 勤務先の給与設定（時給・深夜割増率・交通費・締め日・グループ名）は WorkPlace テーブルではなく、
+     * アプリが API から取得して ShiftboardApplication の静的フィールドに保持している GroupDto にある。
+     * ここではその ArrayList&lt;GroupDto&gt; を静的フィールドの型（List）と要素のクラス名から探し、
+     * 公開 getter で値を読む。取得できなければ空の Map を返し、勤務先 CSV は shop_id / shop_name だけになる。
+     */
+    private static Map<String, WorkplaceSettings> loadWorkplaceSettings(Context context) {
+        Map<String, WorkplaceSettings> settings = new HashMap<>();
+        for (Object dto : findGroupDtoList(context)) {
+            try {
+                WorkplaceSettings ws = new WorkplaceSettings();
+                String groupId = invokeString(dto, "getGroupId");
+                String shopNm = invokeString(dto, "getShopNm");
+                String groupNm = invokeString(dto, "getGroupNm");
+                if (groupNm != null) {
+                    ws.groupName = groupNm.trim();
+                }
+
+                // 基本時給: 給与区分が時給（isSalaryHour）のときだけ salary を時給として採用する。
+                // 日給・月給の金額を時給として書き込まないよう、それ以外は空欄にする。
+                if (invokeBoolean(dto, "isSalaryHour")) {
+                    Integer salary = parseWholeNumber(invokeString(dto, "getSalary"));
+                    if (salary != null && salary >= 0) {
+                        ws.baseHourlyRate = String.valueOf(salary);
+                    }
+                }
+                // 深夜割増率（%）: 0〜100 の整数のときだけ採用する。
+                Integer night = parseWholeNumber(invokeString(dto, "getNightSalary"));
+                if (night != null && night >= 0 && night <= 100) {
+                    ws.nightPremiumPercent = String.valueOf(night);
+                }
+                Integer transp = parseWholeNumber(invokeString(dto, "getTransp"));
+                if (transp != null && transp >= 0) {
+                    ws.transportAllowance = String.valueOf(transp);
+                }
+                // 締め日: 1〜31 の整数のときだけ採用する（それ以外の表現は空欄）。
+                Integer closeDay = parseWholeNumber(invokeString(dto, "getCutOffDate"));
+                if (closeDay != null && closeDay >= 1 && closeDay <= 31) {
+                    ws.payPeriodCloseDay = String.valueOf(closeDay);
+                }
+
+                if (groupId != null && !groupId.trim().isEmpty()) {
+                    settings.put(groupId.trim(), ws);
+                }
+                if (shopNm != null && !shopNm.trim().isEmpty() && !settings.containsKey(shopNm.trim())) {
+                    settings.put(shopNm.trim(), ws);
+                }
+            } catch (Throwable ignored) {
+                // 1 件の GroupDto が読めなくても、他の勤務先の出力は継続する。
+            }
+        }
+        return settings;
+    }
+
+    private static List<?> findGroupDtoList(Context context) {
+        try {
+            Context appContext = context.getApplicationContext();
+            Class<?> appClass = appContext != null
+                    ? appContext.getClass()
+                    : Class.forName("jp.co.recruit.shiftboard.ShiftboardApplication");
+            List<?> fallback = null;
+            for (Field field : appClass.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers()) || !List.class.isAssignableFrom(field.getType())) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(null);
+                    if (!(value instanceof List)) {
+                        continue;
+                    }
+                    List<?> list = (List<?>) value;
+                    if (list.isEmpty()) {
+                        continue;
+                    }
+                    Object first = list.get(0);
+                    if (first != null && GROUP_DTO_CLASS.equals(first.getClass().getName())) {
+                        return list;
+                    }
+                    if (fallback == null) {
+                        fallback = list;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return fallback;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String invokeString(Object target, String methodName) {
+        try {
+            Method method = target.getClass().getMethod(methodName);
+            Object value = method.invoke(target);
+            return value == null ? null : String.valueOf(value);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean invokeBoolean(Object target, String methodName) {
+        try {
+            Method method = target.getClass().getMethod(methodName);
+            Object value = method.invoke(target);
+            return value instanceof Boolean && (Boolean) value;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 整数文字列だけを受け付ける（小数・記号・空欄は null）。 */
+    private static Integer parseWholeNumber(String text) {
+        if (text == null) {
+            return null;
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(trimmed);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static String writeBytes(Context context, String fileName, byte[] bytes) throws IOException {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ContentValues values = new ContentValues();
             values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
@@ -225,10 +451,7 @@ public final class ShiftboardCsvExportPatch {
                 out.flush();
             } finally {
                 if (out != null) {
-                    try {
-                        out.close();
-                    } catch (IOException ignored) {
-                    }
+                    try { out.close(); } catch (IOException ignored) {}
                 }
             }
             return "CSVを保存しました: Downloads/" + EXPORT_DIR_NAME + "/" + fileName;
@@ -254,16 +477,82 @@ public final class ShiftboardCsvExportPatch {
             fos.flush();
         } finally {
             if (fos != null) {
-                try {
-                    fos.close();
-                } catch (IOException ignored) {
-                }
+                try { fos.close(); } catch (IOException ignored) {}
             }
         }
         return "CSVを保存しました: " + file.getAbsolutePath();
     }
 
-    private static String buildCsv(Context context) throws IOException {
+    /**
+     * 勤務先 CSV（shiftboard_workplaces_*.csv）。UTF-8 BOM あり・CRLF・RFC 4180 エスケープ。
+     *
+     * 行は shop.db の WorkPlace テーブル（content://jp.co.recruit.shiftboard.ds.shop/WorkPlace）。
+     * - shop_id   : work_place_id（GroupDto.groupId と同一）
+     * - shop_name : name（GroupDto.shopNm と同一）
+     * - base_hourly_rate / night_premium_percent / transport_allowance / pay_period_close_day / group_name
+     *   : GroupDto の salary（時給区分のときのみ）/ nightSalary / transp / cutOffDate / groupNm
+     * - color_argb: 空欄（WorkPlace.color_id は ARGB ではなくシフトボード独自のカラー区分コードのため）
+     *
+     * テーブルが空なら見出し行だけの CSV を返す。取得失敗は IOException として呼び出し側で処理する。
+     */
+    private static CsvData buildWorkplaceCsv(Context context) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        sb.append('\uFEFF');
+        sb.append(WORKPLACE_HEADER).append("\r\n");
+
+        Map<String, WorkplaceSettings> settings = loadWorkplaceSettings(context);
+        Cursor cursor = null;
+        int rows = 0;
+        try {
+            cursor = context.getContentResolver().query(
+                    Uri.parse(WORKPLACE_URI), WORKPLACE_COLUMNS, null, null, "_id ASC");
+            if (cursor == null) {
+                throw new IOException("勤務先データを読み込めませんでした");
+            }
+            int iWorkPlaceId = cursor.getColumnIndex("work_place_id");
+            int iName = cursor.getColumnIndex("name");
+            if (iWorkPlaceId < 0 && iName < 0) {
+                throw new IOException("勤務先テーブルの列が見つかりませんでした");
+            }
+
+            while (cursor.moveToNext()) {
+                String shopId = columnString(cursor, iWorkPlaceId).trim();
+                String shopName = columnString(cursor, iName).trim();
+                if (shopId.isEmpty() && shopName.isEmpty()) {
+                    continue;
+                }
+                WorkplaceSettings ws = settings.get(shopId);
+                if (ws == null) {
+                    ws = settings.get(shopName);
+                }
+                sb.append(csv(shopId)).append(',');
+                sb.append(csv(shopName)).append(',');
+                sb.append(csv(ws != null ? ws.baseHourlyRate : "")).append(',');
+                sb.append(csv(ws != null ? ws.nightPremiumPercent : "")).append(',');
+                sb.append(csv(ws != null ? ws.transportAllowance : "")).append(',');
+                sb.append(csv(ws != null ? ws.payPeriodCloseDay : "")).append(',');
+                sb.append(','); // color_argb は空欄
+                sb.append(csv(ws != null ? ws.groupName : ""));
+                sb.append("\r\n");
+                rows++;
+            }
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        return new CsvData(sb.toString(), rows);
+    }
+
+    private static String columnString(Cursor cursor, int index) {
+        if (index < 0 || cursor.isNull(index)) {
+            return "";
+        }
+        String value = cursor.getString(index);
+        return value == null ? "" : value;
+    }
+
+    private static CsvData buildCsv(Context context) throws IOException {
         StringBuilder sb = new StringBuilder();
         sb.append('\uFEFF');
         sb.append("日付,開始,終了,休憩(分),深夜休憩(分),職場,グループ,シフト名,ステータス,日給,深夜手当,交通費,手当,メモ\r\n");
@@ -273,6 +562,7 @@ public final class ShiftboardCsvExportPatch {
         if (cursor == null) {
             throw new IOException("シフトデータを読み込めませんでした");
         }
+        int rows = 0;
         try {
             int iStart = cursor.getColumnIndexOrThrow("START_TIME");
             int iEnd = cursor.getColumnIndexOrThrow("END_TIME");
@@ -317,11 +607,12 @@ public final class ShiftboardCsvExportPatch {
                 sb.append(csv(cursor.getString(iAllowance))).append(',');
                 sb.append(csv(cursor.getString(iMemo)));
                 sb.append("\r\n");
+                rows++;
             }
         } finally {
             cursor.close();
         }
-        return sb.toString();
+        return new CsvData(sb.toString(), rows);
     }
 
     private static String preferNonEmpty(String preferred, String fallback) {
