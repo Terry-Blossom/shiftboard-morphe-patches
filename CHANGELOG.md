@@ -1,3 +1,9 @@
+## [1.0.2](https://github.com/Terry-Blossom/shiftboard-morphe-patches/compare/v1.0.1...v1.0.2) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* **export:** add workplace CSV export alongside shift CSV ([c9229e7](https://github.com/Terry-Blossom/shiftboard-morphe-patches/commit/c9229e768bbef81ab9ebf0b1e4bddb8241d5a954))
+
 ## [1.0.1](https://github.com/Terry-Blossom/shiftboard-morphe-patches/compare/v1.0.0...v1.0.1) (2026-12-29)
 
 ### 🚀 Updated App Support
