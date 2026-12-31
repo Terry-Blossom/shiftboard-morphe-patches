@@ -844,10 +844,10 @@ public final class ShiftboardCsvExportPatch {
         Map<String, WorkplaceInfo> byId = new HashMap<>();
         Map<String, WorkplaceInfo> byName = new HashMap<>();
         for (WorkplaceInfo info : memoryInfos) {
-            addMergedInfo(merged, byId, byName, info);
+            addMergedInfo(merged, byId, byName, info, false);
         }
         for (WorkplaceInfo info : snapshotInfos) {
-            addMergedInfo(merged, byId, byName, info);
+            addMergedInfo(merged, byId, byName, info, true);
         }
 
         // --- 第3優先: ShopContentProvider（projection=null, sortOrder=null の安全な読み方）
@@ -1030,21 +1030,28 @@ public final class ShiftboardCsvExportPatch {
 
     /**
      * メモリ（GroupDto）→ 保存済みスナップショットの順で勤務先をマージする。
-     * 同じ shop_id（空なら shop_name）の勤務先は先に登録されたメモリ側を優先する。
+     *
+     * - shop_id が非空の要素は shop_id を同一性の基準にする。同じ店舗名でも shop_id が違う
+     *   勤務先（チェーン店の別店舗など）は別行として残す（メモリ側のみ。v1.0.3 と同じ挙動）。
+     * - スナップショット側（isSnapshot=true）はメモリに無い勤務先の補完専用なので、
+     *   同じ shop_id または同じ shop_name が既にあればスキップする。
      */
     private static void addMergedInfo(List<WorkplaceInfo> merged, Map<String, WorkplaceInfo> byId,
-            Map<String, WorkplaceInfo> byName, WorkplaceInfo info) {
+            Map<String, WorkplaceInfo> byName, WorkplaceInfo info, boolean isSnapshot) {
         if (info == null || (info.shopId.isEmpty() && info.shopName.isEmpty())) {
             return;
         }
         if (!info.shopId.isEmpty() && byId.containsKey(info.shopId)) {
             return;
         }
-        if (!info.shopName.isEmpty() && byName.containsKey(info.shopName)) {
+        if (isSnapshot && !info.shopName.isEmpty() && byName.containsKey(info.shopName)) {
+            return;
+        }
+        if (info.shopId.isEmpty() && !info.shopName.isEmpty() && byName.containsKey(info.shopName)) {
             return;
         }
         merged.add(info);
-        if (!info.shopId.isEmpty() && !byId.containsKey(info.shopId)) {
+        if (!info.shopId.isEmpty()) {
             byId.put(info.shopId, info);
         }
         if (!info.shopName.isEmpty() && !byName.containsKey(info.shopName)) {

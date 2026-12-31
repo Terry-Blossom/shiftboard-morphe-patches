@@ -342,7 +342,7 @@ Compatibility(
 
 | 検証 | 結果 |
 |---|---|
-| `./gradlew :patches:buildAndroid :patches:generatePatchesList`（JDK 21 / Gradle 9.9.4） | **成功**（`EXIT 0`、`checkAndroidApi` 通過、`patches-1.0.4.mpp` 53,300 bytes） |
+| `./gradlew :patches:buildAndroid :patches:generatePatchesList`（JDK 21 / Gradle 9.9.4） | **成功**（`EXIT 0`、`checkAndroidApi` 通過、`patches-1.0.4.mpp` 53,347 bytes） |
 | Morphe Desktop 2.9.0 CLI `patch --validate` を 6.4.1 base APK に適用 | **成功**: `Applied: CSV export of shift history` → `shiftboard-6.4.1-patched-1.0.4.apk` 29,091,364 bytes |
 | 適用後 DEX（パッチ済み `SalaryCalculatorActivity$c.onSuccess`） | `addAll` の直後に `invoke-static {p0}, ...ShiftboardCsvExportPatch;->snapshotWorkplaceSettings(Landroid/content/Context;)V` を確認（元メソッド 347 行 → 349 行） |
 | 拡張クラス DEX | `snapshotWorkplaceSettings` / `loadSnapshotWorkplaceInfos` / `mergeSnapshot`、`shiftboard_csv_export_prefs` / `workplace_settings`、8 キー（`groupId` ほか）、新トースト文言を確認 |
