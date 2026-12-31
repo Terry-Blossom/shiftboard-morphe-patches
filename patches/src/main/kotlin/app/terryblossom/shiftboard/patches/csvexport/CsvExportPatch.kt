@@ -14,7 +14,8 @@ val csvExportPatch = patch(
         "Downloads/ShiftBoard/shiftboard_shifts_*.csv and workplaces to " +
         "Downloads/ShiftBoard/shiftboard_workplaces_*.csv with the same timestamp. " +
         "Workplaces come from shop.db / WorkPlace, the in-memory GroupDto list and a " +
-        "SharedPreferences salary-settings snapshot taken when the salary screen loads; " +
+        "SharedPreferences salary-settings snapshot saved whenever the salary screen's group-list " +
+        "API response arrives (resolved from the current salary term); " +
         "shift-history names are the last fallback. " +
         "Login and existing features are not modified."
 ) {
@@ -31,8 +32,22 @@ val csvExportPatch = patch(
             """
         )
 
-        // SalaryCalculatorActivity$c.onSuccess: right after ShiftboardApplication.h.addAll(...)
-        // p0 is the outer SalaryCalculatorActivity (Context) at this point.
+        // v1.0.5 primary hook: Ly6/j.onSuccess builds SalaryCalculatorActivity.a0 from the
+        // GroupListDto response, then calls Collections.reverse(groupList). `v1` still holds the
+        // SalaryCalculatorActivity (a Context) there, and a0 is fully populated.
+        val groupListSnapshotIndex =
+            SalaryCalculatorGroupListOnSuccessFingerprint.instructionMatches.first().index + 1
+        SalaryCalculatorGroupListOnSuccessFingerprint.method.addInstructions(
+            groupListSnapshotIndex,
+            """
+                invoke-static {v1}, $EXTENSION_CLASS->snapshotWorkplaceSettings(Landroid/content/Context;)V
+            """
+        )
+
+        // v1.0.4 secondary hook: SalaryCalculatorActivity$c.onSuccess right after the
+        // ShiftboardApplication.h.addAll(...). p0 is the outer SalaryCalculatorActivity (Context)
+        // at this point. This callback can run before the group list arrives (a0 == null, h stays
+        // empty), so it is kept only as a second chance; the extension prefers the activity's a0.
         val snapshotIndex = SalaryCalculatorOnSuccessFingerprint.instructionMatches.first().index + 1
         SalaryCalculatorOnSuccessFingerprint.method.addInstructions(
             snapshotIndex,

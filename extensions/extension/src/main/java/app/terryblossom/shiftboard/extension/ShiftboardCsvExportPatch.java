@@ -26,11 +26,14 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
+import java.math.BigDecimal;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -82,6 +85,8 @@ public final class ShiftboardCsvExportPatch {
     // アプリ本体の SharedPreferences とは別の専用ファイルにし、本体の設定・ログインには触れない。
     private static final String PREFS_NAME = "shiftboard_csv_export_prefs";
     private static final String SNAPSHOT_KEY = "workplace_settings";
+    /** 最後にスナップショット処理が走ったときの診断情報（トースト表示用の短い文字列）。 */
+    private static final String SNAPSHOT_STATUS_KEY = "last_snapshot_status";
     private static final String ORIGIN_MEMORY = "memory";
     private static final String ORIGIN_SNAPSHOT = "snapshot";
 
@@ -170,16 +175,20 @@ public final class ShiftboardCsvExportPatch {
      * Never throws: the salary calculator must keep working even if snapshotting fails.
      */
     public static void snapshotWorkplaceSettings(Context context) {
+        if (context == null) {
+            return;
+        }
+        Context appContext = null;
+        int dtoCount = 0;
+        int savedCount = 0;
         try {
-            if (context == null) {
-                return;
-            }
-            Context appContext = context.getApplicationContext();
+            appContext = context.getApplicationContext();
             if (appContext == null) {
                 appContext = context;
             }
             JSONArray fresh = new JSONArray();
-            for (Object dto : snapshotGroupDtoList(appContext)) {
+            for (Object dto : snapshotGroupDtoList(context)) {
+                dtoCount++;
                 try {
                     if (dto == null) {
                         continue;
@@ -189,29 +198,170 @@ public final class ShiftboardCsvExportPatch {
                     if (trimToEmpty(groupId).isEmpty() && trimToEmpty(shopNm).isEmpty()) {
                         continue;
                     }
+                    // v1.0.5: 給与設定は現在適用中の期間（groupSalaryTermList）の値を優先する。
+                    // アプリ本体の getDisplaySalary / getDisplaySalaryCategory と同じ解決順。
+                    String[] effective = resolveEffectiveSalaryFields(dto);
                     JSONObject entry = new JSONObject();
                     entry.put("groupId", valueOrEmpty(groupId));
                     entry.put("shopNm", valueOrEmpty(shopNm));
                     entry.put("groupNm", valueOrEmpty(readStringMember(dto, "groupNm", "getGroupNm")));
-                    entry.put("salary", valueOrEmpty(readStringMember(dto, "salary", "getSalary")));
-                    entry.put("salCtgry", valueOrEmpty(readStringMember(dto, "salCtgry", "getSalaryCategory")));
-                    entry.put("nightSalary", valueOrEmpty(readStringMember(dto, "nightSalary", "getNightSalaryInt")));
-                    entry.put("transp", valueOrEmpty(readStringMember(dto, "transp", "getTransp")));
-                    entry.put("cutOffDate", valueOrEmpty(readStringMember(dto, "cutOffDate", "getCutOffDate")));
+                    entry.put("salary", valueOrEmpty(effective[0]));
+                    entry.put("salCtgry", valueOrEmpty(effective[1]));
+                    entry.put("nightSalary", valueOrEmpty(effective[2]));
+                    entry.put("transp", valueOrEmpty(effective[3]));
+                    entry.put("cutOffDate", valueOrEmpty(effective[4]));
                     fresh.put(entry);
+                    savedCount++;
                 } catch (Throwable ignored) {
                     // 1 件の GroupDto が読めなくても、他の勤務先の保存は続ける。
                 }
             }
             if (fresh.length() == 0) {
-                // 空リストでは既存スナップショットを上書きしない。
+                // 空リストでは既存スナップショットを上書きしない（診断情報だけ残す）。
+                writeSnapshotStatus(appContext, dtoCount, 0, null);
                 return;
             }
             SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             JSONArray merged = mergeSnapshot(fresh, prefs.getString(SNAPSHOT_KEY, null));
             prefs.edit().putString(SNAPSHOT_KEY, merged.toString()).apply();
-        } catch (Throwable ignored) {
+            writeSnapshotStatus(appContext, dtoCount, savedCount, null);
+        } catch (Throwable t) {
             // スナップショットはあくまで補助。給与計算画面をクラッシュさせない。
+            if (appContext != null) {
+                writeSnapshotStatus(appContext, dtoCount, 0, describeShort(t));
+            }
+        }
+    }
+
+    /**
+     * GroupDto 1 件分の給与設定を「いま画面に表示される実効値」として解決する。
+     * アプリ本体（GroupDto.getDisplaySalary 等）と同じく、groupSalaryTermList のうち
+     * 期間開始日が現在より前の最初の term を優先し、空なら GroupDto 本体の値を使う。
+     * 戻り値: { salary, salCtgry, nightSalary, transp, cutOffDate }
+     */
+    private static String[] resolveEffectiveSalaryFields(Object dto) {
+        String salary = readStringMember(dto, "salary", "getSalary");
+        String category = readStringMember(dto, "salCtgry", "getSalaryCategory");
+        String nightSalary = readStringMember(dto, "nightSalary", "getNightSalaryInt");
+        String transp = readStringMember(dto, "transp", "getTransp");
+        String cutOffDate = readStringMember(dto, "cutOffDate", "getCutOffDate");
+        try {
+            Object term = findCurrentTerm(dto);
+            if (term != null) {
+                salary = preferNonEmpty(readStringMember(term, "termSalary", null), salary);
+                category = preferNonEmpty(readStringMember(term, "termSalCtgry", null), category);
+                nightSalary = preferNonEmpty(readStringMember(term, "termNightSalary", null), nightSalary);
+                transp = preferNonEmpty(readStringMember(term, "termTransp", null), transp);
+            }
+        } catch (Throwable ignored) {
+            // term が読めなくても本体の値だけで続行する。
+        }
+        return new String[]{salary, category, nightSalary, transp, cutOffDate};
+    }
+
+    /**
+     * GroupDto.getCurrentTermDto() と同じ判定: groupSalaryTermList を先頭から見て、
+     * termSalaryStartDate（yyyyMMdd）が入っていて開始日時が現在より前の最初の要素を返す。
+     */
+    private static Object findCurrentTerm(Object dto) {
+        try {
+            Field listField = findField(dto.getClass(), "groupSalaryTermList");
+            if (listField == null) {
+                return null;
+            }
+            listField.setAccessible(true);
+            Object raw = listField.get(dto);
+            if (!(raw instanceof List)) {
+                return null;
+            }
+            Calendar now = Calendar.getInstance();
+            SimpleDateFormat format = new SimpleDateFormat("yyyyMMdd", Locale.US);
+            format.setLenient(false);
+            for (Object item : (List<?>) raw) {
+                if (item == null) {
+                    continue;
+                }
+                String start = readStringMember(item, "termSalaryStartDate", null);
+                if (start == null) {
+                    continue;
+                }
+                String digits = start.trim();
+                if (digits.length() < 8) {
+                    continue;
+                }
+                try {
+                    Date startDate = format.parse(digits.substring(0, 8));
+                    if (startDate != null && now.getTime().after(startDate)) {
+                        return item;
+                    }
+                } catch (ParseException ignored) {
+                    // 日付として読めない term は飛ばす。
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 診断用: 最後のスナップショット処理の結果を 1 行で残す（失敗しても無視）。 */
+    private static void writeSnapshotStatus(Context appContext, int dtoCount, int savedCount, String error) {
+        try {
+            String time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            String value = "dto=" + dtoCount + ";saved=" + savedCount + ";at=" + time
+                    + ";err=" + (error == null ? "" : error);
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .putString(SNAPSHOT_STATUS_KEY, value).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String describeShort(Throwable t) {
+        if (t == null) {
+            return "unknown";
+        }
+        String name = t.getClass().getSimpleName();
+        if (name == null || name.isEmpty()) {
+            name = t.getClass().getName();
+        }
+        String detail = t.getMessage();
+        String value = detail == null || detail.trim().isEmpty() ? name : name + ": " + detail;
+        value = value.replace(';', ',').replace('\n', ' ').trim();
+        return value.length() > 100 ? value.substring(0, 100) : value;
+    }
+
+    private static String snapshotStatusValue(String status, String key) {
+        if (status == null) {
+            return "";
+        }
+        String prefix = key + "=";
+        for (String part : status.split(";", -1)) {
+            if (part.startsWith(prefix)) {
+                return part.substring(prefix.length());
+            }
+        }
+        return "";
+    }
+
+    /** トースト用の短い診断文: 最後のスナップショット処理で GroupDto を何件読み何件保存したか。 */
+    private static String snapshotDiagnostic(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String status = prefs.getString(SNAPSHOT_STATUS_KEY, null);
+            if (status == null || status.trim().isEmpty()) {
+                return "GroupDtoスナップショット未実行";
+            }
+            String dto = snapshotStatusValue(status, "dto");
+            String saved = snapshotStatusValue(status, "saved");
+            String err = snapshotStatusValue(status, "err");
+            StringBuilder out = new StringBuilder("GroupDto読込");
+            out.append(dto.isEmpty() ? "?" : dto).append("件/保存");
+            out.append(saved.isEmpty() ? "?" : saved).append("件");
+            if (!err.isEmpty()) {
+                out.append(" エラー:").append(err);
+            }
+            return out.toString();
+        } catch (Throwable ignored) {
+            return "GroupDtoスナップショット不明";
         }
     }
 
@@ -380,6 +530,7 @@ public final class ShiftboardCsvExportPatch {
         int settingsMatched = 0;
         int settingsMatchedFromMemory = 0;
         int settingsMatchedFromSnapshot = 0;
+        String snapshotDiag = snapshotDiagnostic(context);
         try {
             WorkplaceCsv workplaces = buildWorkplaceCsv(context);
             writeBytes(context, workplaceFileName, workplaces.csv.getBytes(StandardCharsets.UTF_8));
@@ -414,7 +565,8 @@ public final class ShiftboardCsvExportPatch {
             }
             message.append("（給与設定").append(settingsMatched).append("件一致: メモリ")
                     .append(settingsMatchedFromMemory).append("件/保存済み")
-                    .append(settingsMatchedFromSnapshot).append("件）");
+                    .append(settingsMatchedFromSnapshot).append("件・")
+                    .append(snapshotDiag).append("）");
             message.append(" (Downloads/").append(EXPORT_DIR_NAME).append("/)");
         }
         return message.toString();
@@ -583,9 +735,9 @@ public final class ShiftboardCsvExportPatch {
      * 生の文字列（GroupDto の public フィールド、または保存済み JSON の値）から 1 件分の
      * WorkplaceInfo を作る。CSV への変換規則は dto 経路・スナップショット経路で共通:
      * - salary は時給区分（salCtgry が空または "01"）のときだけ base_hourly_rate に採用
-     * - nightSalary は 0〜100 の整数のときだけ採用
+     * - nightSalary は「深夜の賃金額（円）」なので、salary との比から深夜割増率（%）を求める
      * - transp は 0 以上の整数のときだけ採用
-     * - cutOffDate は 1〜31 の整数のときだけ採用
+     * - cutOffDate は 1〜31 の整数のときだけ採用（"99" は月末扱いとして 31 に寄せる）
      * shop_id も shop_name も空の要素は null を返す（出力しない）。
      */
     private static WorkplaceInfo buildWorkplaceInfo(String groupId, String shopNm, String groupNm,
@@ -595,25 +747,26 @@ public final class ShiftboardCsvExportPatch {
         ws.shopName = trimToEmpty(shopNm);
         ws.groupName = trimToEmpty(groupNm);
 
+        // 金額系は "1200" のほか "1200.0" / "1,200" / 全角数字も整数に正規化して読む。
+        Integer salaryValue = parseWholeNumber(salary);
         // 基本時給: 給与区分が時給（GroupDto.isSalaryHour と同じ salCtgry 判定）のときだけ採用する。
-        // 日給・月給の金額を時給として書き込まないよう、それ以外は空欄にする。
-        if (isHourlyCategory(salCtgry)) {
-            Integer salaryValue = parseWholeNumber(salary);
-            if (salaryValue != null && salaryValue >= 0) {
-                ws.baseHourlyRate = String.valueOf(salaryValue);
-            }
+        // 日給の金額を時給として書き込まないよう、それ以外は空欄にする。
+        if (isHourlyCategory(salCtgry) && salaryValue != null && salaryValue >= 0) {
+            ws.baseHourlyRate = String.valueOf(salaryValue);
         }
-        // 深夜割増率（%）: 0〜100 の整数のときだけ採用する。
-        Integer night = parseWholeNumber(nightSalary);
-        if (night != null && night >= 0 && night <= 100) {
-            ws.nightPremiumPercent = String.valueOf(night);
-        }
+        // 深夜割増率: GroupDto.nightSalary は「深夜時給／深夜日給の金額（円）」であり、
+        // 率そのものではない（6.4.1 の表示文字列は 時給 %s円 / 日給 %s円）。
+        // 給与額と同じ通貨単位の金額が入っているので、(nightSalary - salary) / salary から率を求める。
+        ws.nightPremiumPercent = deriveNightPremiumPercent(salaryValue, nightSalary);
         Integer transpValue = parseWholeNumber(transp);
         if (transpValue != null && transpValue >= 0) {
             ws.transportAllowance = String.valueOf(transpValue);
         }
-        // 締め日: 1〜31 の整数のときだけ採用する（それ以外の表現は空欄）。
+        // 締め日: 1〜31 の整数のときだけ採用する。"99" は Shiftboard の月末（締め日なし既定）表現なので 31 とする。
         Integer closeDay = parseWholeNumber(cutOffDate);
+        if (closeDay != null && closeDay == 99) {
+            closeDay = 31;
+        }
         if (closeDay != null && closeDay >= 1 && closeDay <= 31) {
             ws.payPeriodCloseDay = String.valueOf(closeDay);
         }
@@ -621,6 +774,31 @@ public final class ShiftboardCsvExportPatch {
             return null;
         }
         return ws;
+    }
+
+    /**
+     * nightSalary（円）と salary（円）から深夜割増率（%）を求める。
+     * 例: 時給 1200 円・深夜時給 1500 円 → 25%。差が 0 以下・比が範囲外・金額が読めない場合は空欄。
+     * salary が無い場合のみ、nightSalary 自体が 0〜100 の率として入っている旧形式も許容する。
+     */
+    private static String deriveNightPremiumPercent(Integer salaryAmount, String nightSalaryText) {
+        Integer nightAmount = parseWholeNumber(nightSalaryText);
+        if (nightAmount == null || nightAmount < 0) {
+            return "";
+        }
+        if (salaryAmount == null) {
+            if (nightAmount <= 100) {
+                return String.valueOf(nightAmount);
+            }
+            return "";
+        }
+        if (salaryAmount > 0 && nightAmount > salaryAmount) {
+            long percent = Math.round((nightAmount - salaryAmount) * 100.0 / salaryAmount);
+            if (percent >= 0 && percent <= 100) {
+                return String.valueOf(percent);
+            }
+        }
+        return "";
     }
 
     /** GroupDto.isSalaryHour() と同じ判定: salCtgry が空（未設定）または "01"（時給）なら時給区分。 */
@@ -643,6 +821,29 @@ public final class ShiftboardCsvExportPatch {
     private static List<Object> snapshotGroupDtoList(Context context) {
         List<Object> empty = new ArrayList<>();
         try {
+            // v1.0.5: 給与計算画面（Activity）から呼ばれたときは、その Activity が今まさに API から
+            // 受け取った GroupDto リスト（フィールド a0）を最優先で読む。SalaryCalculatorActivity$c.onSuccess
+            // は targetFigureList の応答で、グループ一覧の応答（y6.j.onSuccess）より先に走ることがあり、
+            // その場合 ShiftboardApplication.h はまだ空のままなので、h だけを見ると取りこぼす。
+            if (context != null && !(context instanceof android.app.Application)) {
+                try {
+                    Field activityListField = findField(context.getClass(), "a0");
+                    if (activityListField != null
+                            && !Modifier.isStatic(activityListField.getModifiers())
+                            && List.class.isAssignableFrom(activityListField.getType())) {
+                        activityListField.setAccessible(true);
+                        Object value = activityListField.get(context);
+                        if (value instanceof List) {
+                            List<Object> copy = copyListSafely((List<?>) value);
+                            if (containsGroupDto(copy)) {
+                                return copy;
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // a0 が無い／読めない Activity では静的フィールドへフォールバックする。
+                }
+            }
             Context appContext = context != null ? context.getApplicationContext() : null;
             Class<?> appClass = appContext != null
                     ? appContext.getClass()
@@ -658,17 +859,7 @@ public final class ShiftboardCsvExportPatch {
                         continue;
                     }
                     List<Object> copy = copyListSafely((List<?>) value);
-                    if (copy == null || copy.isEmpty()) {
-                        continue;
-                    }
-                    boolean hasGroupDto = false;
-                    for (Object item : copy) {
-                        if (item != null && GROUP_DTO_CLASS.equals(item.getClass().getName())) {
-                            hasGroupDto = true;
-                            break;
-                        }
-                    }
-                    if (hasGroupDto) {
+                    if (containsGroupDto(copy)) {
                         return copy;
                     }
                 } catch (Throwable ignored) {
@@ -678,6 +869,18 @@ public final class ShiftboardCsvExportPatch {
         } catch (Throwable ignored) {
         }
         return empty;
+    }
+
+    private static boolean containsGroupDto(List<Object> copy) {
+        if (copy == null || copy.isEmpty()) {
+            return false;
+        }
+        for (Object item : copy) {
+            if (item != null && GROUP_DTO_CLASS.equals(item.getClass().getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** ライブの List をコピーする。並行更新でコピーに失敗した場合は数回まで再試行する。 */
@@ -741,20 +944,60 @@ public final class ShiftboardCsvExportPatch {
         }
     }
 
-    /** 整数文字列だけを受け付ける（小数・記号・空欄は null）。 */
+    /**
+     * 整数を表す文字列を整数に読む。"1200" のほか、API/JSON 由来の "1200.0"（小数部が 0）、
+     * "1,200"、"1 200"、全角数字、"¥1,200"・"1200円"・"25%" のような単位付き表記も受け付ける。
+     * 整数にならない値（"1200.5"、文字列、空欄）は null。
+     */
     private static Integer parseWholeNumber(String text) {
         if (text == null) {
             return null;
         }
-        String trimmed = text.trim();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
         try {
-            return Integer.valueOf(trimmed);
-        } catch (NumberFormatException ignored) {
+            String value = normalizeNumberText(text);
+            if (value.isEmpty()) {
+                return null;
+            }
+            BigDecimal number = new BigDecimal(value).stripTrailingZeros();
+            if (number.scale() > 0) {
+                return null;
+            }
+            return number.intValueExact();
+        } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static String normalizeNumberText(String text) {
+        StringBuilder builder = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= '０' && c <= '９') {
+                c = (char) (c - '０' + '0');
+            } else if (c == '．') {
+                c = '.';
+            } else if (c == '，') {
+                c = ',';
+            } else if (c == '％') {
+                c = '%';
+            } else if (c == '－' || c == 'ー' || c == '−') {
+                c = '-';
+            }
+            builder.append(c);
+        }
+        String value = builder.toString().trim();
+        // 桁区切り・空白・通貨記号・単位を落とす。
+        value = value.replace(",", "").replace(" ", "").replace("\u3000", "");
+        if (value.startsWith("¥")) {
+            value = value.substring(1);
+        } else if (value.startsWith("￥")) {
+            value = value.substring(1);
+        }
+        while (value.endsWith("円") || value.endsWith("日") || value.endsWith("%")
+                || value.endsWith("％")) {
+            value = value.substring(0, value.length() - 1).trim();
+        }
+        return value;
     }
 
     private static String writeBytes(Context context, String fileName, byte[] bytes) throws IOException {
