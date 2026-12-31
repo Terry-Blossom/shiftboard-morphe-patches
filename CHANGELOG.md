@@ -1,3 +1,9 @@
+## [1.0.4](https://github.com/Terry-Blossom/shiftboard-morphe-patches/compare/v1.0.3...v1.0.4) (2026-12-31)
+
+### ✨ Features
+
+* **export:** persist workplace salary settings in a SharedPreferences snapshot taken right after the salary screen's GroupDto list is copied into memory, merge memory → saved snapshot → shop.db → shift history when exporting, and report matched salary-setting counts by source in the success toast ([4be805a](https://github.com/Terry-Blossom/shiftboard-morphe-patches/commit/dce2cd121cb05aff455a186053843cc269ef4883))
+
 ## [1.0.3](https://github.com/Terry-Blossom/shiftboard-morphe-patches/compare/v1.0.2...v1.0.3) (2026-12-31)
 
 ### 🐛 Bug Fixes
