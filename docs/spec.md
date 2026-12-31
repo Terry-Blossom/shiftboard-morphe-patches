@@ -29,7 +29,7 @@ Morphe（旧 ReVanced 系のパッチ適用基盤）のパッチとして、APK 
 
 ### 3.1 ユーザー提供 APK（6.4.1、正式な対象）
 
-配置: `C:\Users\yotsu\Downloads\Mobile Devices\シフトボード.apk`（2026-12-29 23:48:32）
+配置: `<path/to/shiftboard.apk>`（2026-12-29 23:48:32）
 
 | 項目 | 値 |
 |---|---|
@@ -329,7 +329,7 @@ $env:ANDROID_HOME = "<Android SDK>"
 java -jar morphe-desktop-2.9.0-all.jar patch --validate `
   -p patches/build/libs/patches-*.mpp `
   -o shiftboard-6.4.1-patched.apk `
-  "C:\Users\yotsu\Downloads\Mobile Devices\シフトボード.apk"
+  "<path/to/shiftboard.apk>"
 ```
 
 ## 10. 参考
