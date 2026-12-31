@@ -10,6 +10,8 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -34,6 +36,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Runtime part of the ShiftBoard CSV export patch.
@@ -47,6 +50,7 @@ import java.util.Map;
 public final class ShiftboardCsvExportPatch {
 
     private static final String TAG = "shiftboard_csv_export_row";
+    private static final AtomicBoolean EXPORT_IN_PROGRESS = new AtomicBoolean(false);
     private static final String SHIFT_URI = "content://jp.co.recruit.shiftboard.ds.transaction/TS_SHIFT_DATA";
     private static final String EXPORT_DIR_NAME = "ShiftBoard";
     private static final String ROW_LABEL = "シフト履歴をCSVエクスポート";
@@ -196,25 +200,39 @@ public final class ShiftboardCsvExportPatch {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
-    private static void exportAsync(final Activity activity) {
+    private static void exportAsync(Activity activity) {
         final Context appContext = activity.getApplicationContext();
-        Toast.makeText(appContext, "シフト履歴と勤務先をCSVに書き出しています…", Toast.LENGTH_SHORT).show();
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    final String message = writeCsv(appContext);
-                    toastOnUi(activity, appContext, message);
-                } catch (final Throwable t) {
-                    String detail = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
-                    toastOnUi(activity, appContext, "CSVエクスポートに失敗しました: " + detail);
+        if (!EXPORT_IN_PROGRESS.compareAndSet(false, true)) {
+            Toast.makeText(appContext, "エクスポート処理を実行中です", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean started = false;
+        try {
+            Toast.makeText(appContext, "シフト履歴と勤務先をCSVに書き出しています…", Toast.LENGTH_SHORT).show();
+            Thread worker = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        final String message = writeCsv(appContext);
+                        toastOnUi(appContext, message);
+                    } catch (final Throwable t) {
+                        toastOnUi(appContext, "CSVエクスポートに失敗しました: " + describe(t));
+                    } finally {
+                        EXPORT_IN_PROGRESS.set(false);
+                    }
                 }
+            }, "shiftboard-csv-export");
+            worker.start();
+            started = true;
+        } finally {
+            if (!started) {
+                EXPORT_IN_PROGRESS.set(false);
             }
-        }, "shiftboard-csv-export").start();
+        }
     }
 
-    private static void toastOnUi(final Activity activity, final Context appContext, final String message) {
-        activity.runOnUiThread(new Runnable() {
+    private static void toastOnUi(final Context appContext, final String message) {
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
             @Override
             public void run() {
                 Toast.makeText(appContext, message, Toast.LENGTH_LONG).show();
@@ -436,36 +454,57 @@ public final class ShiftboardCsvExportPatch {
             values.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
             values.put(MediaStore.MediaColumns.RELATIVE_PATH,
                     Environment.DIRECTORY_DOWNLOADS + "/" + EXPORT_DIR_NAME);
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
             ContentResolver resolver = context.getContentResolver();
             Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
             if (uri == null) {
                 throw new IOException("保存先を作成できませんでした");
             }
-            OutputStream out = null;
             try {
-                out = resolver.openOutputStream(uri);
-                if (out == null) {
-                    throw new IOException("ファイルを開けませんでした");
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) {
+                        throw new IOException("ファイルを開けませんでした");
+                    }
+                    out.write(bytes);
+                    out.flush();
                 }
-                out.write(bytes);
-                out.flush();
-            } finally {
-                if (out != null) {
-                    try { out.close(); } catch (IOException ignored) {}
+                ContentValues clear = new ContentValues();
+                clear.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                resolver.update(uri, clear, null, null);
+            } catch (Throwable t) {
+                try {
+                    resolver.delete(uri, null, null);
+                } catch (Throwable ignored) {
                 }
+                if (t instanceof IOException) {
+                    throw (IOException) t;
+                }
+                if (t instanceof RuntimeException) {
+                    throw (RuntimeException) t;
+                }
+                if (t instanceof Error) {
+                    throw (Error) t;
+                }
+                throw new IOException(describe(t), t);
             }
             return "CSVを保存しました: Downloads/" + EXPORT_DIR_NAME + "/" + fileName;
         }
 
         // Android 9 (API 28): no MediaStore.Downloads yet.
-        File dir;
+        File baseDir;
         if (context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 == PackageManager.PERMISSION_GRANTED) {
-            dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    EXPORT_DIR_NAME);
+            baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
         } else {
-            dir = new File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), EXPORT_DIR_NAME);
+            baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (baseDir == null) {
+                baseDir = context.getFilesDir();
+            }
         }
+        if (baseDir == null) {
+            throw new IOException("保存先ディレクトリを取得できませんでした");
+        }
+        File dir = new File(baseDir, EXPORT_DIR_NAME);
         if (!dir.exists() && !dir.mkdirs()) {
             throw new IOException("フォルダを作成できませんでした: " + dir.getAbsolutePath());
         }
@@ -526,13 +565,13 @@ public final class ShiftboardCsvExportPatch {
                     ws = settings.get(shopName);
                 }
                 sb.append(csv(shopId)).append(',');
-                sb.append(csv(shopName)).append(',');
+                sb.append(csvText(shopName)).append(',');
                 sb.append(csv(ws != null ? ws.baseHourlyRate : "")).append(',');
                 sb.append(csv(ws != null ? ws.nightPremiumPercent : "")).append(',');
                 sb.append(csv(ws != null ? ws.transportAllowance : "")).append(',');
                 sb.append(csv(ws != null ? ws.payPeriodCloseDay : "")).append(',');
                 sb.append(','); // color_argb は空欄
-                sb.append(csv(ws != null ? ws.groupName : ""));
+                sb.append(csvText(ws != null ? ws.groupName : ""));
                 sb.append("\r\n");
                 rows++;
             }
@@ -597,15 +636,15 @@ public final class ShiftboardCsvExportPatch {
                 sb.append(csv(timePart(end))).append(',');
                 sb.append(csv(cursor.getString(iBreak))).append(',');
                 sb.append(csv(cursor.getString(iNightBreak))).append(',');
-                sb.append(csv(cursor.getString(iShopName))).append(',');
-                sb.append(csv(cursor.getString(iGroupName))).append(',');
-                sb.append(csv(cursor.getString(iSftName))).append(',');
+                sb.append(csvText(cursor.getString(iShopName))).append(',');
+                sb.append(csvText(cursor.getString(iGroupName))).append(',');
+                sb.append(csvText(cursor.getString(iSftName))).append(',');
                 sb.append(csv(statusLabel(status))).append(',');
                 sb.append(csv(cursor.getString(iDailySalary))).append(',');
                 sb.append(csv(cursor.getString(iNightSalary))).append(',');
                 sb.append(csv(cursor.getString(iTransp))).append(',');
                 sb.append(csv(cursor.getString(iAllowance))).append(',');
-                sb.append(csv(cursor.getString(iMemo)));
+                sb.append(csvText(cursor.getString(iMemo)));
                 sb.append("\r\n");
                 rows++;
             }
@@ -698,17 +737,42 @@ public final class ShiftboardCsvExportPatch {
         }
     }
 
-    private static String csv(String value) {
+    static String csv(String value) {
+        return csv(value, false);
+    }
+
+    static String csvText(String value) {
+        return csv(value, true);
+    }
+
+    private static String csv(String value, boolean sanitizeFormula) {
         if (value == null) {
             return "";
         }
-        boolean needsQuote = value.indexOf(',') >= 0
-                || value.indexOf('"') >= 0
-                || value.indexOf('\n') >= 0
-                || value.indexOf('\r') >= 0;
-        if (!needsQuote) {
-            return value;
+        String normalized = value;
+        if (sanitizeFormula && isFormulaTrigger(normalized)) {
+            normalized = "'" + normalized;
         }
-        return '"' + value.replace("\"", "\"\"") + '"';
+        boolean needsQuote = normalized.indexOf(',') >= 0
+                || normalized.indexOf('"') >= 0
+                || normalized.indexOf('\n') >= 0
+                || normalized.indexOf('\r') >= 0;
+        if (!needsQuote) {
+            return normalized;
+        }
+        return '"' + normalized.replace("\"", "\"\"") + '"';
+    }
+
+    private static boolean isFormulaTrigger(String value) {
+        if (value.isEmpty()) {
+            return false;
+        }
+        char first = value.charAt(0);
+        return first == '='
+                || first == '+'
+                || first == '-'
+                || first == '@'
+                || first == '\t'
+                || first == '\r';
     }
 }
