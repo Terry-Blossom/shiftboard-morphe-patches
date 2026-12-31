@@ -13,7 +13,9 @@ val csvExportPatch = patch(
         "Exports all locally stored shifts (transactions.db / TS_SHIFT_DATA) to " +
         "Downloads/ShiftBoard/shiftboard_shifts_*.csv and workplaces to " +
         "Downloads/ShiftBoard/shiftboard_workplaces_*.csv with the same timestamp. " +
-        "Workplaces come from shop.db / WorkPlace, with GroupDto and shift-history fallbacks. " +
+        "Workplaces come from shop.db / WorkPlace, the in-memory GroupDto list and a " +
+        "SharedPreferences salary-settings snapshot taken when the salary screen loads; " +
+        "shift-history names are the last fallback. " +
         "Login and existing features are not modified."
 ) {
     compatibleWith(COMPATIBILITY_SHIFTBOARD)
@@ -26,6 +28,16 @@ val csvExportPatch = patch(
             insertIndex,
             """
                 invoke-static {p0}, $EXTENSION_CLASS->install(Landroid/app/Activity;)V
+            """
+        )
+
+        // SalaryCalculatorActivity$c.onSuccess: right after ShiftboardApplication.h.addAll(...)
+        // p0 is the outer SalaryCalculatorActivity (Context) at this point.
+        val snapshotIndex = SalaryCalculatorOnSuccessFingerprint.instructionMatches.first().index + 1
+        SalaryCalculatorOnSuccessFingerprint.method.addInstructions(
+            snapshotIndex,
+            """
+                invoke-static {p0}, $EXTENSION_CLASS->snapshotWorkplaceSettings(Landroid/content/Context;)V
             """
         )
     }

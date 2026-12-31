@@ -28,3 +28,31 @@ object PrivateSettingOnCreateFingerprint : Fingerprint(
         )
     )
 )
+
+/**
+ * Matches `SalaryCalculatorActivity$c.onSuccess(Object)` — the successful salary API callback.
+ *
+ * 6.4.1 bytecode: after building the filtered local GroupDto list in `v0`, the callback does
+ * `sget-object v1, ShiftboardApplication->h; invoke-virtual {v1}, ArrayList->clear()V`, then
+ * (when `v0 != null`) `invoke-virtual {v1, v0}, ArrayList->addAll(Ljava/util/Collection;)Z`.
+ * At that point `p0` was overwritten with the outer `SalaryCalculatorActivity` (a Context), so the
+ * patch injects `snapshotWorkplaceSettings(Context)` right after the addAll call to persist the
+ * salary settings into SharedPreferences.
+ *
+ * The anchor is the addAll call inside this exact callback method.
+ */
+object SalaryCalculatorOnSuccessFingerprint : Fingerprint(
+    definingClass = "Ljp/co/recruit/shiftboard/activity/salary/SalaryCalculatorActivity\$c;",
+    name = "onSuccess",
+    isStatic = false,
+    returnType = "V",
+    parameters = listOf("Ljava/lang/Object;"),
+    filters = listOf(
+        methodCall(
+            definingClass = "Ljava/util/ArrayList;",
+            name = "addAll",
+            parameters = listOf("Ljava/util/Collection;"),
+            returnType = "Z"
+        )
+    )
+)

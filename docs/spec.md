@@ -184,8 +184,9 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 ### 5.4 メッセージ
 
 - 実行中: `シフト履歴と勤務先をCSVに書き出しています…`
-- 成功（2 ファイル保存）: `CSVを保存しました: シフト<N>件 / 勤務先<M>件 (Downloads/ShiftBoard/)`
-  - 勤務先をフォールバックで作った場合: `勤務先<M>件（GroupDtoから復元） (Downloads/ShiftBoard/)` または `勤務先<M>件（シフト履歴の職場名から復元） (Downloads/ShiftBoard/)`
+- 成功（2 ファイル保存）: `CSVを保存しました: シフト<N>件 / 勤務先<M>件（給与設定<K>件一致: メモリ<X>件/保存済み<Y>件） (Downloads/ShiftBoard/)`
+  - `K` は出力した勤務先のうち給与設定（時給・深夜割増率・交通費・締め日・グループ名のいずれか）が 1 つ以上入った行数。`X` はメモリ上の `GroupDto` 由来、`Y` は保存済みスナップショット由来（v1.0.4）。
+  - `shop.db` が空・失敗でメモリ／保存済みの勤務先から復元した場合は `勤務先<M>件（GroupDtoから復元）…`、シフト履歴から復元した場合は `勤務先<M>件（シフト履歴の職場名から復元）…` を給与設定の補足より前に付ける。
 - シフト CSV は保存できたが勤務先 CSV を取得できなかった場合:
   `CSVを保存しました: シフト<N>件 / 勤務先CSVは取得できませんでした（<例外クラス名>: <メッセージ>）`
 - 失敗（シフト CSV を出力できない）: `CSVエクスポートに失敗しました: <理由>`
@@ -236,21 +237,26 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 - 空文字は OpenShiftBoard 側で「更新時は既存値維持／新規作成時は既定値」として扱われる。
 - 余剰列は追加しない（8 列固定）。`status` / `quit_flg` などの実 DB 固有列は出力対象外。
 
-#### 5.5.3 取得手順（3 段フォールバック、v1.0.3）
+#### 5.5.3 取得手順（v1.0.4）
 
-1. **ShopContentProvider**（第 1 優先）: `content://jp.co.recruit.shiftboard.ds.shop/WorkPlace` を
-   `projection = null`・`sortOrder = null` で読み、`work_place_id` / `name` を `getColumnIndex` で取得する
-   （6.4.1 の実カラムは `_id, work_place_id, color_id, status, name, quit_flg`。列欠落バージョンでも例外にしない）。
-2. **GroupDto スナップショット**（`cursor == null` / 例外 / 0 件のとき）: `ShiftboardApplication.h`
-   （`ArrayList<GroupDto>`）をスナップショットコピーしてから反復し、`groupId` / `shopNm` / `groupNm` /
-   `salary`（`isSalaryHour()` が true のときのみ）/ `nightSalary` / `transp` / `cutOffDate` から勤務先行を直接作る。
-   6.4.1 の `GroupDto` はこれらを public フィールドで持つ（`getGroupId` 等の getter は無い）ため、
-   フィールドを優先し、無ければ getter を読む。ライブ List の並行更新で失敗しても例外にしない。
-3. **TS_SHIFT_DATA**（それでも 0 件のとき）: シフト履歴の `SHOP_NAME` / `GROUP_NAME` からユニークな組を抽出し、
-   `shop_id` 空・`shop_name = SHOP_NAME`・`group_name = GROUP_NAME` の最低限の勤務先行を作る
-   （削除済み・対象外ステータスは除外。GroupDto が取れていれば店舗名一致で給与設定を補う）。
-4. 全経路 0 件で `shop.db` の取得自体は成功していた場合は、見出し行だけの CSV を「勤務先0件」として保存する。
-   `shop.db` の取得に失敗しフォールバックでも 0 件のときだけ、例外クラス名とメッセージ全文を付けて失敗表示する。
+勤務先 CSV の行と給与設定は、次の優先順で読み込む。
+
+1. **ShiftboardApplication.h（第 1 優先・現在のメモリ）**: 静的フィールドの `ArrayList<GroupDto>` をスナップショットコピーしてから 1 件ずつ読み、`groupId` / `shopNm` / `groupNm` / `salary`（時給区分 `isSalaryHour()`＝`salCtgry` が空または `"01"` のときのみ）/ `nightSalary`（0〜100 の整数のみ）/ `transp`（0 以上の整数のみ）/ `cutOffDate`（1〜31 の整数のみ）から勤務先行を作る。
+   6.4.1 の `GroupDto` はこれらを public フィールドで持つ（`getGroupId` 等の getter は無い）ため、フィールドを優先し無ければ getter を読む。1 件読めなくても他の勤務先の処理は継続する。
+2. **保存済みスナップショット（第 2 優先）**: `SharedPreferences`（`shiftboard_csv_export_prefs` / キー `workplace_settings`、JSON 配列）に保存された同じ 8 項目を同じ変換規則で読み、**1 に無い勤務先だけ**を補完する（同じ `shop_id`／`shop_name` の勤務先は 1 を優先し、マージする）。JSON が壊れていても例外にせず「無し」として次へ進む。
+3. **ShopContentProvider（第 3 優先・shop.db / WorkPlace）**: `content://jp.co.recruit.shiftboard.ds.shop/WorkPlace` を `projection = null`・`sortOrder = null` で読み、`work_place_id` / `name` だけを `getColumnIndex` で取得する（6.4.1 の実カラムは `_id, work_place_id, color_id, status, name, quit_flg`。列欠落バージョンでも例外にしない）。
+   行の並びは shop.db の順を先頭にし、1・2 に無い `WorkPlace` は `shop_id` / `shop_name` のみ（給与設定は空欄）で出力する。1・2 にしか無い勤務先は shop.db 行の後ろに追記する。給与設定は `shop_id`（`GroupDto.groupId`）→ `shop_name`（`shopNm`）の順で照合する。
+4. **TS_SHIFT_DATA（第 4 優先）**: 1〜3 の勤務先が 1 件も無いときだけ、シフト履歴の `SHOP_NAME` / `GROUP_NAME` からユニークな組を抽出し、`shop_id` 空・`shop_name = SHOP_NAME`・`group_name = GROUP_NAME` の最低限の勤務先行を作る（削除済み・対象外ステータスは除外）。
+5. 全経路 0 件で `shop.db` の取得自体は成功していた場合は、見出し行だけの CSV を「勤務先0件」として保存する。`shop.db` の取得に失敗しフォールバックでも 0 件のときだけ、例外クラス名とメッセージ全文を付けて失敗表示する。
+
+#### 5.5.4 給与設定スナップショット（v1.0.4）
+
+6.4.1 の勤務先給与設定は DB に永続化されず、給与計算画面の API 成功時（`SalaryCalculatorActivity$c.onSuccess`）に `ShiftboardApplication.h` へ `addAll` されたときだけメモリに存在する。このためアプリ再起動後や給与計算画面を開く前にエクスポートすると給与設定列が空になっていた。v1.0.4 では取得のたびに次を自動保存する。
+
+- **フック位置**: `SalaryCalculatorActivity$c.onSuccess(Ljava/lang/Object;)V` 内、`sget-object v1, ShiftboardApplication->h` → `ArrayList.clear()` → `ArrayList.addAll(Ljava/util/Collection;)Z` の **addAll 呼び出し直後**に `invoke-static {p0}, Lapp/terryblossom/shiftboard/extension/ShiftboardCsvExportPatch;->snapshotWorkplaceSettings(Landroid/content/Context;)V` を注入する（この時点で `p0` は `SalaryCalculatorActivity$c.a` から読み出された外側の `SalaryCalculatorActivity`＝`Context`）。
+- **保存先**: アプリ内 `SharedPreferences` ファイル `shiftboard_csv_export_prefs`、キー `workplace_settings`。値は JSON 配列で、各要素は `groupId` / `shopNm` / `groupNm` / `salary` / `salCtgry` / `nightSalary` / `transp` / `cutOffDate` の 8 項目（DTO の生の文字列。null は空文字）。アプリ本体の設定ファイル・ログイン情報には触れない。
+- **保存タイミング**: 給与計算 API 成功で `h` が更新されるたび。`h` の `GroupDto` が 0 件のときは既存スナップショットを上書きしない。既存スナップショットと同じ `groupId`（無ければ `shopNm`）の要素は新しい値で置換し、今回のリストに無い勤務先は残す（マージ保存）。
+- **安全策**: フック側・スナップショット処理側とも `Throwable` をすべて握りつぶし、給与計算画面をクラッシュさせない。保存・読み出しに失敗した場合は従来どおり shop.db／グループ名のみの出力にフォールバックする。
 
 ## 6. 実装
 
@@ -275,6 +281,12 @@ extensions/extension/src/main/java/app/terryblossom/shiftboard/extension/
 
 ```smali
 invoke-static {p0}, Lapp/terryblossom/shiftboard/extension/ShiftboardCsvExportPatch;->install(Landroid/app/Activity;)V
+```
+
+- v1.0.4 で `SalaryCalculatorOnSuccessFingerprint`（`Ljp/co/recruit/shiftboard/activity/salary/SalaryCalculatorActivity$c;` の `onSuccess(Ljava/lang/Object;)V`、フィルタは `Ljava/util/ArrayList;->addAll(Ljava/util/Collection;)Z` 呼び出し）を追加し、その addAll 呼び出しの**直後**に 1 命令を注入:
+
+```smali
+invoke-static {p0}, Lapp/terryblossom/shiftboard/extension/ShiftboardCsvExportPatch;->snapshotWorkplaceSettings(Landroid/content/Context;)V
 ```
 
 - 既存の命令・メソッド・リソース・マニフェスト・権限は変更しない。
@@ -325,6 +337,17 @@ Compatibility(
 ### 7.3 参考: 5.84.0 APKS（split 同梱）での UI スモークテスト（前回実施）
 
 - 5.84.0 の APKS（base + config.en + config.xxhdpi + config.arm64_v8a）に v1.0.0 パッチを適用・同一テスト鍵で再署名 → `adb install-multiple` → 設定画面「その他」→「このアプリについて」直下に「シフト履歴をCSVエクスポート」行 → タップで Toast → `Downloads/ShiftBoard/shiftboard_shifts_*.csv`（UTF-8 BOM ヘッダ + テスト4行中 確定/時間変更 2 行のみ出力）を確認、クラッシュなし。
+
+### 7.4 v1.0.4 スナップショット永続化（2026-12-31）
+
+| 検証 | 結果 |
+|---|---|
+| `./gradlew :patches:buildAndroid :patches:generatePatchesList`（JDK 21 / Gradle 9.9.4） | **成功**（`EXIT 0`、`checkAndroidApi` 通過、`patches-1.0.4.mpp` 53,300 bytes） |
+| Morphe Desktop 2.9.0 CLI `patch --validate` を 6.4.1 base APK に適用 | **成功**: `Applied: CSV export of shift history` → `shiftboard-6.4.1-patched-1.0.4.apk` 29,091,364 bytes |
+| 適用後 DEX（パッチ済み `SalaryCalculatorActivity$c.onSuccess`） | `addAll` の直後に `invoke-static {p0}, ...ShiftboardCsvExportPatch;->snapshotWorkplaceSettings(Landroid/content/Context;)V` を確認（元メソッド 347 行 → 349 行） |
+| 拡張クラス DEX | `snapshotWorkplaceSettings` / `loadSnapshotWorkplaceInfos` / `mergeSnapshot`、`shiftboard_csv_export_prefs` / `workplace_settings`、8 キー（`groupId` ほか）、新トースト文言を確認 |
+| 設定画面フック | `PrivateSettingActivity` への `install(Activity)` 注入は v1.0.4 でも維持 |
+| 実機でのスナップショット保存・再起動後エクスポート | **未実施**（6.4.1 実機/エミュレータで検証予定。base APK 単体はインストール不可のため XAPK 待ち） |
 
 ## 8. 既知の制約・TODO
 
