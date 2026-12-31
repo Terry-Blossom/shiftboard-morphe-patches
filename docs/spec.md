@@ -185,8 +185,9 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 
 - 実行中: `シフト履歴と勤務先をCSVに書き出しています…`
 - 成功（2 ファイル保存）: `CSVを保存しました: シフト<N>件 / 勤務先<M>件 (Downloads/ShiftBoard/)`
+  - 勤務先をフォールバックで作った場合: `勤務先<M>件（GroupDtoから復元） (Downloads/ShiftBoard/)` または `勤務先<M>件（シフト履歴の職場名から復元） (Downloads/ShiftBoard/)`
 - シフト CSV は保存できたが勤務先 CSV を取得できなかった場合:
-  `CSVを保存しました: シフト<N>件 / 勤務先CSVは取得できませんでした（<理由>）`
+  `CSVを保存しました: シフト<N>件 / 勤務先CSVは取得できませんでした（<例外クラス名>: <メッセージ>）`
 - 失敗（シフト CSV を出力できない）: `CSVエクスポートに失敗しました: <理由>`
   - 勤務先 CSV を保存できていれば件数、失敗していればその理由も同じトーストに含める。
 - レイアウト取得に失敗した場合（他バージョン）は行を追加せず、アプリを落とさない。
@@ -215,7 +216,7 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 - 給与設定（時給・深夜割増率・交通費・締め日・グループ名）は `WorkPlace` テーブルには無い。
   アプリが API から取得した `jp.co.recruit.shiftboard.dto.ws.group.GroupDto` を
   `ShiftboardApplication` の静的フィールド（6.4.1 では `h`：`ArrayList<GroupDto>`）に保持しているため、
-  エクスポート時にその List を型と要素クラス名で探し、公開 getter から読む。
+  エクスポート時にその List を要素クラス名で探し、public フィールド（無ければ getter）から読む。
   取得できない場合（未ロード・別バージョンで構造が異なる等）は該当列を空文字にする。
 
 #### 5.5.2 列と取得元
@@ -234,6 +235,22 @@ AIR_SHIFT_GROUP_NAME, EXPENSE_LIST, SHIFT_INSTRUCTION
 - `GroupDto` は `work_place_id`（groupId）で結合し、見つからなければ `shop_name`（shopNm）でも照合する。
 - 空文字は OpenShiftBoard 側で「更新時は既存値維持／新規作成時は既定値」として扱われる。
 - 余剰列は追加しない（8 列固定）。`status` / `quit_flg` などの実 DB 固有列は出力対象外。
+
+#### 5.5.3 取得手順（3 段フォールバック、v1.0.3）
+
+1. **ShopContentProvider**（第 1 優先）: `content://jp.co.recruit.shiftboard.ds.shop/WorkPlace` を
+   `projection = null`・`sortOrder = null` で読み、`work_place_id` / `name` を `getColumnIndex` で取得する
+   （6.4.1 の実カラムは `_id, work_place_id, color_id, status, name, quit_flg`。列欠落バージョンでも例外にしない）。
+2. **GroupDto スナップショット**（`cursor == null` / 例外 / 0 件のとき）: `ShiftboardApplication.h`
+   （`ArrayList<GroupDto>`）をスナップショットコピーしてから反復し、`groupId` / `shopNm` / `groupNm` /
+   `salary`（`isSalaryHour()` が true のときのみ）/ `nightSalary` / `transp` / `cutOffDate` から勤務先行を直接作る。
+   6.4.1 の `GroupDto` はこれらを public フィールドで持つ（`getGroupId` 等の getter は無い）ため、
+   フィールドを優先し、無ければ getter を読む。ライブ List の並行更新で失敗しても例外にしない。
+3. **TS_SHIFT_DATA**（それでも 0 件のとき）: シフト履歴の `SHOP_NAME` / `GROUP_NAME` からユニークな組を抽出し、
+   `shop_id` 空・`shop_name = SHOP_NAME`・`group_name = GROUP_NAME` の最低限の勤務先行を作る
+   （削除済み・対象外ステータスは除外。GroupDto が取れていれば店舗名一致で給与設定を補う）。
+4. 全経路 0 件で `shop.db` の取得自体は成功していた場合は、見出し行だけの CSV を「勤務先0件」として保存する。
+   `shop.db` の取得に失敗しフォールバックでも 0 件のときだけ、例外クラス名とメッセージ全文を付けて失敗表示する。
 
 ## 6. 実装
 
