@@ -87,9 +87,9 @@ public final class ShiftboardCsvExportPatch {
     private static final String SNAPSHOT_KEY = "workplace_settings";
     /** 最後にスナップショット処理が走ったときの診断情報（トースト表示用の短い文字列）。 */
     private static final String SNAPSHOT_STATUS_KEY = "last_snapshot_status";
+    private static final Object SNAPSHOT_LOCK = new Object();
     private static final String ORIGIN_MEMORY = "memory";
     private static final String ORIGIN_SNAPSHOT = "snapshot";
-
     private static final String[] SNAPSHOT_FIELDS = {
         "groupId", "shopNm", "groupNm", "salary", "salCtgry", "nightSalary", "transp", "cutOffDate"
     };
@@ -221,10 +221,14 @@ public final class ShiftboardCsvExportPatch {
                 writeSnapshotStatus(appContext, dtoCount, 0, null);
                 return;
             }
-            SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            JSONArray merged = mergeSnapshot(fresh, prefs.getString(SNAPSHOT_KEY, null));
-            prefs.edit().putString(SNAPSHOT_KEY, merged.toString()).apply();
-            writeSnapshotStatus(appContext, dtoCount, savedCount, null);
+            synchronized (SNAPSHOT_LOCK) {
+                SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                JSONArray merged = mergeSnapshot(fresh, prefs.getString(SNAPSHOT_KEY, null));
+                prefs.edit()
+                        .putString(SNAPSHOT_KEY, merged.toString())
+                        .putString(SNAPSHOT_STATUS_KEY, formatSnapshotStatus(dtoCount, savedCount, null))
+                        .apply();
+            }
         } catch (Throwable t) {
             // スナップショットはあくまで補助。給与計算画面をクラッシュさせない。
             if (appContext != null) {
@@ -303,14 +307,21 @@ public final class ShiftboardCsvExportPatch {
         return null;
     }
 
+    /** 診断用: 最後のスナップショット処理の結果を 1 行文字列へ整形する。 */
+    private static String formatSnapshotStatus(int dtoCount, int savedCount, String error) {
+        String time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        return "dto=" + dtoCount + ";saved=" + savedCount + ";at=" + time
+                + ";err=" + (error == null ? "" : error);
+    }
+
     /** 診断用: 最後のスナップショット処理の結果を 1 行で残す（失敗しても無視）。 */
     private static void writeSnapshotStatus(Context appContext, int dtoCount, int savedCount, String error) {
         try {
-            String time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
-            String value = "dto=" + dtoCount + ";saved=" + savedCount + ";at=" + time
-                    + ";err=" + (error == null ? "" : error);
-            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                    .putString(SNAPSHOT_STATUS_KEY, value).apply();
+            synchronized (SNAPSHOT_LOCK) {
+                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                        .putString(SNAPSHOT_STATUS_KEY, formatSnapshotStatus(dtoCount, savedCount, error))
+                        .apply();
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -670,15 +681,17 @@ public final class ShiftboardCsvExportPatch {
         List<WorkplaceInfo> infos = new ArrayList<>();
         for (Object dto : snapshotGroupDtoList(context)) {
             try {
+                String[] effective = resolveEffectiveSalaryFields(dto);
                 WorkplaceInfo ws = buildWorkplaceInfo(
                         readStringMember(dto, "groupId", "getGroupId"),
                         readStringMember(dto, "shopNm", "getShopNm"),
                         readStringMember(dto, "groupNm", "getGroupNm"),
-                        readStringMember(dto, "salary", "getSalary"),
-                        readStringMember(dto, "salCtgry", "getSalaryCategory"),
-                        readStringMember(dto, "nightSalary", "getNightSalaryInt"),
-                        readStringMember(dto, "transp", "getTransp"),
-                        readStringMember(dto, "cutOffDate", "getCutOffDate"));
+                        effective[0], // salary
+                        effective[1], // salCtgry
+                        effective[2], // nightSalary
+                        effective[3], // transp
+                        effective[4]  // cutOffDate
+                );
                 if (ws != null) {
                     ws.origin = ORIGIN_MEMORY;
                     infos.add(ws);
